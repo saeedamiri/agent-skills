@@ -33,8 +33,8 @@ vars in thousands of tokens, e.g. CONTEXT_CAP_CODER=250:
   advanced-research-*
              500k  as research-*, at max effort; hard limit 550k
   (other subagent) 200k
-  main session     notes only when AGENT_ROLE=router (set by the router launcher settings),
-                   at CONTEXT_CAP_MAIN (default 180k); never blocked. Other main sessions,
+  main session     notes for launcher-marked router threads or AGENT_ROLE=router,
+                   at CONTEXT_CAP_MAIN (default 185k); never blocked. Other main sessions,
                    such as research, get nothing.
 
 SessionStart with source "compact" (router launcher only): after an automatic or
@@ -57,7 +57,7 @@ from pathlib import Path
 CAPS = {"coder": 250, "verifier": 200, "worker": 100, "trial": 400, "research": 400,
         "advanced-research": 500}
 OTHER_SUBAGENT = 200
-MAIN = 180
+MAIN = 185
 REMIND_STEP = 40  # thousand tokens between reminders
 HARD_FACTOR = 1.2
 HARD_FACTORS = {"trial": 1.125, "research": 1.125,  # 400k cap -> 450k hard limit
@@ -102,8 +102,14 @@ AFTER_COMPACT = ("This router session was just compacted. The summary above is n
                  "already in flight.")
 
 
-def is_router() -> bool:
-    return os.environ.get("AGENT_ROLE", "").lower() == "router"
+def is_router(data: dict) -> bool:
+    if os.environ.get("AGENT_ROLE", "").lower() == "router":
+        return True
+    session_id = data.get("session_id")
+    if not isinstance(session_id, str):
+        return False
+    codex_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    return (codex_home / "router-threads" / session_id).is_file()
 
 
 def latest_context_tokens(path: Path) -> int | None:
@@ -239,7 +245,7 @@ def main() -> int:
         if data.get("hook_event_name") == "PreToolUse":
             return pre_tool(data)
         if data.get("hook_event_name") == "SessionStart":
-            if data.get("source") == "compact" and is_router() and not data.get("agent_type"):
+            if data.get("source") == "compact" and is_router(data) and not data.get("agent_type"):
                 print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart",
                                                          "additionalContext": AFTER_COMPACT}}))
             return 0
@@ -250,7 +256,7 @@ def main() -> int:
         if who is None:
             return 0
         kind, cap = classify(who[1], who[0])
-        if kind == "main" and not is_router():
+        if kind == "main" and not is_router(data):
             return 0  # research and other interactive sessions are left alone
         tokens = latest_context_tokens(path)
         if tokens is None:
