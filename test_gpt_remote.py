@@ -3,9 +3,12 @@ import importlib.util
 import io
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -45,12 +48,13 @@ class RemoteRouterStartTests(unittest.TestCase):
             )
             connection = mock.Mock()
             connection.request.return_value = {"thread": {"id": thread_id}}
+            resumed = mock.Mock()
             output = io.StringIO()
             with (
                 mock.patch.dict(os.environ, {"CODEX_HOME": directory, "AGENT_ROLE": "router", "CONTEXT_CAP_MAIN": "185"}),
                 mock.patch.object(sys, "argv", ["gpt_thread.py", "--codex", "codex", "--profile", str(profile)]),
                 mock.patch.object(thread_start.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as daemon_run,
-                mock.patch.object(thread_start, "ServerConnection", return_value=connection),
+                mock.patch.object(thread_start, "ServerConnection", side_effect=[connection, resumed]),
                 contextlib.redirect_stdout(output),
             ):
                 self.assertEqual(thread_start.main(), 0)
@@ -72,7 +76,7 @@ class RemoteRouterStartTests(unittest.TestCase):
                     self.assertEqual(context_cap.main(), 0)
                 self.assertIn("re-read your one-page state file", compact_output.getvalue())
             self.assertEqual(output.getvalue().strip(), thread_id)
-            _, method, params = connection.request.call_args.args
+            _, method, params = connection.request.call_args_list[0].args
             self.assertEqual(method, "thread/start")
             self.assertEqual(params["developerInstructions"], "Route this thread.")
             self.assertEqual(params["config"]["model_auto_compact_token_limit"], 202000)
@@ -81,6 +85,94 @@ class RemoteRouterStartTests(unittest.TestCase):
             self.assertEqual(params["approvalsReviewer"], "auto_review")
             self.assertEqual(params["sandbox"], "workspace-write")
             self.assertEqual(params["threadSource"], "user")
+            self.assertEqual(connection.request.call_args_list[1].args[1:], (
+                "thread/name/set", {"threadId": thread_id, "name": f"Router in {Path.cwd().name}"},
+            ))
+            self.assertEqual(resumed.request.call_args.args[1:], (
+                "thread/resume", {"threadId": thread_id},
+            ))
+
+    def test_failed_resume_does_not_mark_thread_as_router(self):
+        thread_id = "123e4567-e89b-12d3-a456-426614174000"
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory) / "gpt.config.toml"
+            profile.write_text('developer_instructions = "Route this thread."\n', encoding="utf-8")
+            connection = mock.Mock()
+            connection.request.return_value = {"thread": {"id": thread_id}}
+            resumed = mock.Mock()
+            resumed.request.side_effect = RuntimeError("no rollout found")
+            with (
+                mock.patch.dict(os.environ, {"CODEX_HOME": directory}),
+                mock.patch.object(sys, "argv", ["gpt_thread.py", "--codex", "codex", "--profile", str(profile)]),
+                mock.patch.object(thread_start.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)),
+                mock.patch.object(thread_start, "ServerConnection", side_effect=[connection, resumed]),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "no rollout found"):
+                    thread_start.main()
+            self.assertFalse((Path(directory) / "router-threads" / thread_id).exists())
+
+    @unittest.skipUnless(os.environ.get("GPT_REMOTE_INTEGRATION"), "set GPT_REMOTE_INTEGRATION=1")
+    def test_blank_thread_survives_helper_disconnect_and_resumes(self):
+        codex = os.environ.get("GPT_CODEX_EXE") or shutil.which("codex")
+        if not codex:
+            self.skipTest("codex executable unavailable")
+        try:
+            import psutil
+        except ImportError:
+            self.skipTest("psutil required to clean up the local server on Windows")
+        directory = tempfile.mkdtemp(prefix="gpt-remote-")
+        try:
+            profile = Path(directory) / "gpt.config.toml"
+            profile.write_text(
+                'developer_instructions = "Route this thread."\n'
+                'approval_policy = "on-request"\n'
+                'sandbox_mode = "workspace-write"\n',
+                encoding="utf-8",
+            )
+            environment = {**os.environ, "CODEX_HOME": directory}
+            output = io.StringIO()
+            try:
+                with (
+                    mock.patch.dict(os.environ, environment),
+                    mock.patch.object(sys, "argv", ["gpt_thread.py", "--codex", codex, "--profile", str(profile)]),
+                    contextlib.redirect_stdout(output),
+                ):
+                    self.assertEqual(thread_start.main(), 0)
+                    thread_id = output.getvalue().strip()
+                    connection = thread_start.ServerConnection(codex)
+                    try:
+                        connection.connect()
+                        result = connection.request(2, "thread/resume", {"threadId": thread_id})
+                        self.assertEqual(result["thread"]["id"], thread_id)
+                    finally:
+                        connection.close()
+            finally:
+                subprocess.run([codex, "app-server", "daemon", "stop"], env=environment,
+                               capture_output=True, check=False)
+                for process in psutil.process_iter(["exe", "cmdline"]):
+                    try:
+                        executable = process.info["exe"]
+                        command = process.info["cmdline"] or []
+                        if (executable and Path(executable).resolve().is_relative_to(Path(directory).resolve())
+                                and "pid-update-loop" in command):
+                            process.terminate()
+                            process.wait(timeout=5)
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        continue
+        finally:
+            self.assertEqual(Path(directory).resolve().parent, Path(tempfile.gettempdir()).resolve())
+            def clear_readonly(operation, path, unused_error):
+                os.chmod(path, stat.S_IWRITE)
+                operation(path)
+
+            for attempt in range(20):
+                try:
+                    shutil.rmtree(directory, onerror=clear_readonly)
+                    break
+                except PermissionError:
+                    if attempt == 19:
+                        raise
+                    time.sleep(0.5)
 
 
 if __name__ == "__main__":

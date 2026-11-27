@@ -97,8 +97,9 @@ a persistent thread with the router profile's instructions, permissions and
 202k compaction setting. The hook identifies the thread from a local marker and
 reminds the router to save its one-page state at 185k, then to re-read it and
 reconcile from git after compaction. The terminal attaches to that thread through
-the local server, where `/rc` can enable remote control and pair a device. This
-launch requires Python 3.11 or newer. `gpt "prompt"` starts the same way.
+the local server, where `/rc` can enable remote control and pair a device. The
+new thread is named `Router in <directory>` so it can be resumed before its first
+prompt. This launch requires Python 3.11 or newer. `gpt "prompt"` starts the same way.
 
 `gpt resume` and `gpt resume <session-id>` connect to the local server. Other
 command forms retain the standalone launch path. Newly created router threads

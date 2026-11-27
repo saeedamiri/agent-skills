@@ -139,6 +139,10 @@ class ServerConnection:
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
+        if self.process.stdin:
+            self.process.stdin.close()
+        if self.process.stdout:
+            self.process.stdout.close()
 
 
 def main() -> int:
@@ -154,6 +158,7 @@ def main() -> int:
     status = subprocess.run(
         [args.codex, "app-server", "daemon", "start"],
         stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         env=daemon_environment,
         check=False,
     )
@@ -174,9 +179,21 @@ def main() -> int:
             "config": thread_config,
             "threadSource": "user",
         })
+        thread_id = str(uuid.UUID(result["thread"]["id"]))
+        connection.request(3, "thread/name/set", {
+            "threadId": thread_id,
+            "name": f"Router in {args.cwd.resolve().name}",
+        })
     finally:
         connection.close()
-    thread_id = str(uuid.UUID(result["thread"]["id"]))
+    # A blank thread needs a saved rollout before another client can attach.
+    # Setting its name persists it without submitting a prompt.
+    resumed = ServerConnection(args.codex)
+    try:
+        resumed.connect()
+        resumed.request(2, "thread/resume", {"threadId": thread_id})
+    finally:
+        resumed.close()
     codex_home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
     marker = codex_home / "router-threads" / thread_id
     marker.parent.mkdir(parents=True, exist_ok=True)
