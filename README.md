@@ -94,8 +94,11 @@ automatic review. This does not grant push, merge or deployment authority.
 
 For a new session, `gpt` starts the managed local background server and creates
 a persistent thread with the router profile's instructions, permissions and
-202k compaction setting. The hook identifies the thread from a local marker and
-reminds the router to save its one-page state at 185k, then to re-read it and
+202k compaction setting. The launcher keeps its configured server session
+attached while the terminal is open. Use `gpt resume <thread-id>` to restore the
+router profile when reopening a marked thread. The native picker remains
+available when you omit the ID. The hook identifies router threads from a local
+marker and reminds the router to save its one-page state at 185k, then to re-read it and
 reconcile from git after compaction. The terminal attaches to that thread through
 the local server, where `/rc` can enable remote control and pair a device. The
 new thread is named `Router in <directory>` so it can be resumed before its first
@@ -144,6 +147,14 @@ Python 3.9 and 3.10 leave it untouched and report that requirement. Invalid
 TOML or a non-table `features` value is also reported and left untouched.
 Quoted keys, dotted keys and inline feature tables are supported. Each edit
 must parse and change only the missing setting before any file is written.
+
+The [GPT router worker selection reference](cycle-router/gpt-routing.md)
+specifies per-assignment model and reasoning choices. The GPT launcher profile
+uses its own role files so the separate router command can keep its adapter.
+
+The [Advisor protocol](cycle-router/gpt-advisor.md) lets the GPT router and
+its workers consult the newest available Astra model at max effort for a
+decision that needs a second opinion.
 
 ## Router sessions compact on their own (Claude Code)
 

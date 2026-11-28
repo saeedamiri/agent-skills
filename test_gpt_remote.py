@@ -28,6 +28,54 @@ thread_start = load_module("gpt_thread", ROOT / "bin" / "gpt_thread.py")
 context_cap = load_module("context_cap", ROOT / "hooks" / "context_cap.py")
 
 
+class RouterTerminalTests(unittest.TestCase):
+    def test_marked_resume_keeps_configured_subscription_during_terminal(self):
+        thread_id = "123e4567-e89b-12d3-a456-426614174000"
+        terminal_args = ["resume", thread_id, "continue"]
+        events = mock.Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            markers = Path(directory)
+            (markers / thread_id).touch()
+            profile = {
+                "model_auto_compact_token_limit": 202000,
+                "agents": {"default_subagent_reasoning_effort": "high"},
+                "developer_instructions": "Route the thread.",
+            }
+            with (
+                mock.patch.object(thread_start, "ServerConnection", return_value=events.connection),
+                mock.patch.object(thread_start, "launch_terminal", events.launch),
+            ):
+                thread_start.launch_resumed_router("codex", profile, markers, terminal_args)
+        self.assertEqual(events.mock_calls, [
+            mock.call.connection.connect(),
+            mock.call.connection.request(2, "thread/resume", {
+                "threadId": thread_id,
+                "excludeTurns": True,
+                "config": {
+                    "model_auto_compact_token_limit": 202000,
+                    "agents": {"default_subagent_reasoning_effort": "high"},
+                },
+                "developerInstructions": "Route the thread.",
+            }),
+            mock.call.connection.drain_while_attached(),
+            mock.call.launch("codex", terminal_args),
+            mock.call.connection.close(),
+        ])
+
+    def test_unmarked_thread_still_uses_native_resume(self):
+        terminal_args = ["resume", "123e4567-e89b-12d3-a456-426614174000"]
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                mock.patch.object(thread_start, "ServerConnection") as connection,
+                mock.patch.object(thread_start, "launch_terminal", return_value=7) as launch,
+            ):
+                profile = {"model_auto_compact_token_limit": 202000}
+                result = thread_start.launch_resumed_router("codex", profile, Path(directory), terminal_args)
+            self.assertEqual(result, 7)
+            connection.assert_not_called()
+            launch.assert_called_once_with("codex", terminal_args)
+
+
 class RemoteRouterStartTests(unittest.TestCase):
     def test_new_thread_receives_router_settings_and_hook_marker(self):
         thread_id = "123e4567-e89b-12d3-a456-426614174000"
@@ -49,13 +97,25 @@ class RemoteRouterStartTests(unittest.TestCase):
             connection = mock.Mock()
             connection.request.return_value = {"thread": {"id": thread_id}}
             resumed = mock.Mock()
-            output = io.StringIO()
+            def launch(codex, terminal_args):
+                self.assertEqual(codex, "codex")
+                self.assertEqual(terminal_args, ["resume", thread_id, "first prompt"])
+                resumed.close.assert_called_once()
+                connection.close.assert_not_called()
+                connection.drain_while_attached.assert_called_once()
+                self.assertTrue((codex_home / "router-threads" / thread_id).is_file())
+                return 0
+
+            args = [
+                "gpt_thread.py", "--codex", "codex", "--profile", str(profile),
+                "--launch", "--", "first prompt",
+            ]
             with (
                 mock.patch.dict(os.environ, {"CODEX_HOME": directory, "AGENT_ROLE": "router", "CONTEXT_CAP_MAIN": "185"}),
-                mock.patch.object(sys, "argv", ["gpt_thread.py", "--codex", "codex", "--profile", str(profile)]),
+                mock.patch.object(sys, "argv", args),
                 mock.patch.object(thread_start.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as daemon_run,
                 mock.patch.object(thread_start, "ServerConnection", side_effect=[connection, resumed]),
-                contextlib.redirect_stdout(output),
+                mock.patch.object(thread_start, "launch_terminal", side_effect=launch) as terminal,
             ):
                 self.assertEqual(thread_start.main(), 0)
                 daemon_environment = daemon_run.call_args.kwargs["env"]
@@ -75,7 +135,8 @@ class RemoteRouterStartTests(unittest.TestCase):
                 ):
                     self.assertEqual(context_cap.main(), 0)
                 self.assertIn("re-read your one-page state file", compact_output.getvalue())
-            self.assertEqual(output.getvalue().strip(), thread_id)
+            terminal.assert_called_once()
+            connection.close.assert_called_once()
             _, method, params = connection.request.call_args_list[0].args
             self.assertEqual(method, "thread/start")
             self.assertEqual(params["developerInstructions"], "Route this thread.")

@@ -14,16 +14,13 @@ $previousCap = [Environment]::GetEnvironmentVariable('CONTEXT_CAP_MAIN', 'Proces
 try {
     if ($args.Count -eq 0 -or ($args.Count -eq 1 -and $args[0] -notmatch '^-' -and $args[0] -notin @('resume', 'fork', 'agents', 'exec', 'review', 'login', 'logout', 'mcp', 'plugin', 'app-server', 'remote-control', 'app', 'cloud', 'features', 'help', 'update', 'doctor', 'sandbox', 'debug', 'queue', 'archive', 'delete', 'unarchive'))) {
         $python = (Get-Command python -ErrorAction Stop).Source
-        $threadId = & $python (Join-Path $PSScriptRoot 'gpt_thread.py') --codex $cli --profile (Join-Path $base 'gpt.config.toml')
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        & $cli --remote 'unix://' --approve-for-me --profile gpt resume $threadId @args
+        & $python (Join-Path $PSScriptRoot 'gpt_thread.py') --codex $cli --profile (Join-Path $base 'gpt.config.toml') --launch -- @args
     }
     elseif ($args.Count -gt 0 -and $args[0] -eq 'resume') {
         $env:AGENT_ROLE = $null
         $env:CONTEXT_CAP_MAIN = $null
-        & $cli app-server daemon start | Out-Null
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        & $cli --remote 'unix://' --approve-for-me --profile gpt @args
+        $python = (Get-Command python -ErrorAction Stop).Source
+        & $python (Join-Path $PSScriptRoot 'gpt_thread.py') --codex $cli --profile (Join-Path $base 'gpt.config.toml') --resume -- @args
     }
     else {
         $env:AGENT_ROLE = 'router'

@@ -13,12 +13,11 @@ case "$#:$1" in
 esac
 if [ "$new_thread" = yes ]; then
     python_bin="$(command -v python3 || command -v python)"
-    thread_id="$("$python_bin" "$here/bin/gpt_thread.py" --codex "$(command -v codex)" --profile "$setup_home/gpt.config.toml")" || exit $?
-    exec codex --remote unix:// --approve-for-me --profile gpt resume "$thread_id" "$@"
+    exec "$python_bin" "$here/bin/gpt_thread.py" --codex "$(command -v codex)" --profile "$setup_home/gpt.config.toml" --launch -- "$@"
 fi
 if [ "$1" = resume ]; then
-    AGENT_ROLE= CONTEXT_CAP_MAIN= codex app-server daemon start >/dev/null || exit $?
-    exec codex --remote unix:// --approve-for-me --profile gpt "$@"
+    python_bin="$(command -v python3 || command -v python)"
+    AGENT_ROLE= CONTEXT_CAP_MAIN= exec "$python_bin" "$here/bin/gpt_thread.py" --codex "$(command -v codex)" --profile "$setup_home/gpt.config.toml" --resume -- "$@"
 fi
 export AGENT_ROLE=router CONTEXT_CAP_MAIN=185
 exec codex --no-daemon --approve-for-me --profile gpt "$@"

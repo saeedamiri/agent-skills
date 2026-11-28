@@ -48,6 +48,11 @@ class InstallerTests(unittest.TestCase):
                 self.assertIn('subagent_default_context_limits = true', content)
                 self.assertIn((install.ROOT / 'cycle-router' / 'SKILL.md').as_posix(), content)
                 self.assertNotIn('{ROUTER_SKILL}', content)
+                advisor = install.ROOT / 'adapters' / 'codex' / 'gpt-agents' / 'advisor.toml'
+                self.assertIn(advisor.as_posix(), content)
+                self.assertIn((install.ROOT / 'cycle-router' / 'gpt-advisor.md').as_posix(), content)
+                self.assertIn('max_depth = 2', content)
+                self.assertFalse((base / 'agents' / 'advisor.toml').exists())
                 for tier in ('astra', 'sol'):
                     self.assertTrue((base / 'agents' / f'advanced-research-{tier}.toml').is_file())
                 customized = content + '\n# Local customization and saved hook trust\n'

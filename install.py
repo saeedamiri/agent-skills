@@ -53,7 +53,10 @@ def same(a: Path, b: Path) -> bool:
 def fill(text: str) -> str:
     return (text.replace("{HOOK}", HOOK).replace("{PYTHON}", PYTHON)
             .replace("{ROUTER_SKILL}", (ROOT / "cycle-router" / "SKILL.md").as_posix())
-            .replace("{ROUTER_REFERENCE}", (ROOT / "cycle-router" / "reference.md").as_posix()))
+            .replace("{ROUTER_REFERENCE}", (ROOT / "cycle-router" / "reference.md").as_posix())
+            .replace("{GPT_ROUTING}", (ROOT / "cycle-router" / "gpt-routing.md").as_posix())
+            .replace("{GPT_ADVISOR}", (ROOT / "cycle-router" / "gpt-advisor.md").as_posix())
+            .replace("{GPT_AGENT_ROOT}", (ROOT / "adapters" / "codex" / "gpt-agents").as_posix()))
 
 
 def link_dir(src: Path, dst: Path) -> None:
