@@ -154,7 +154,8 @@ uses its own role files so the separate router command can keep its adapter.
 
 The [Advisor protocol](cycle-router/gpt-advisor.md) lets the GPT router and
 its workers consult the newest available Astra model at max effort for a
-decision that needs a second opinion.
+genuinely hard decision or a stalled plan. Bring the relevant findings and
+ask for direction in a fresh context.
 
 ## Router sessions compact on their own (Claude Code)
 

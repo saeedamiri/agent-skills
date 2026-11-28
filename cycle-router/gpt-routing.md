@@ -8,9 +8,8 @@ each assignment separately.
 - The default for every unqualified assignment is GPT-6.2 Sol at high effort.
   This covers strong coders, full-lane verifiers, researchers, and mechanical
   helpers. An explicit effort without a model applies to Sol.
-- For a very complex decision, follow the [Advisor protocol](gpt-advisor.md).
-  The owner authorizes automatic Astra consultations at max for this role.
-  Include the protocol in each worker's brief.
+- For a genuinely hard decision or stalled plan, consult the
+  [Advisor](gpt-advisor.md) for direction. Include the reference in worker briefs.
 - An explicit request for Astra authorizes GPT-6.2 Astra for the named parts or
   stated count only. Use the effort specified for each assignment and high
   when effort is omitted. Carry the model choice through a retry only when

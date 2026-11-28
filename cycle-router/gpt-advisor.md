@@ -1,27 +1,15 @@
-# Advisor for GPT cycle-router work
+# Advisor for the cycle router
 
-The owner authorizes the router and each worker to consult an Advisor automatically
-for a very complex decision. Use this permission only for the advisor role.
+Consult the Advisor when a genuinely hard decision or stalled plan would
+benefit from a second opinion. The caller usually does the cheaper
+investigation first and shares the findings that matter.
 
-1. Consult after gathering initial evidence when a hard-to-reverse decision
-   depends on uncertain assumptions, credible evidence conflicts, or a serious
-   blocker survives a reasonable attempt. Choose the smallest question whose
-   answer could change what you do next.
-2. Resolve the newest stable Astra model the current spawn tool offers that
-   supports max effort. Compare version components numerically. Select the
-   newest available version for each consultation. GPT-6.2 Astra is the current
-   example. Leave the consultation unavailable if Astra at max cannot be selected.
-3. Spawn the advisor role with that explicit Astra model and reasoning_effort
-   max. Use fresh context (fork_context false or fork_turns none, as supported).
-   Give it the exact decision, constraints, relevant evidence and what you tried.
-   Send a short brief with only the information needed to decide.
-4. Wait for the Advisor's completion event when its answer gates the next step.
-   Close the completed Advisor thread when the backend offers that operation.
-   Continue in the same worker or router turn using your judgment. The existing
-   verification and approval rules govern the work.
-5. Consult once for the decision. Consult again when new evidence changes it.
-   Include this authorization and the Advisor reference in every delegated work
-   brief, including built-in and repository-specific roles.
+Ask for direction. The Advisor can spot a missed point, suggest what to try
+next, confirm the current approach, or say that further work is unlikely to
+help. It can use tools or ask for more evidence when useful. The caller keeps
+ownership of the solution.
 
-Keep the existing package concurrency and work ownership. Extra thread slots
-are for consultations.
+The owner authorizes these consultations on the newest available Astra model
+at max. Select it at consultation time. Pass the relevant brief to the
+advisor role in a fresh context (`fork_context = false` or
+`fork_turns = "none"`). Follow the cycle's usual waiting and handoff rules.
