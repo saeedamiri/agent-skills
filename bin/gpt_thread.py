@@ -19,6 +19,18 @@ from contextlib import contextmanager
 from pathlib import Path
 
 COMPACT_LIMIT = "model_auto_compact_token_limit"
+VALUE_OPTIONS = {
+    "-a", "--ask-for-approval", "--add-dir", "-C", "--cd", "-c", "--config", "--enable",
+    "--disable", "-i", "--image", "--local-provider", "-m", "--model", "-p", "--profile",
+    "--remote", "--remote-auth-token-env", "-s", "--sandbox", "-o", "--output-last-message",
+    "--output-schema", "--thread-source", "--cyber-access-program",
+}
+COMMANDS = {
+    "resume", "fork", "agents", "exec", "e", "review", "login", "logout", "mcp", "plugin",
+    "app-server", "remote-control", "app", "cloud", "features", "help", "update", "doctor",
+    "sandbox", "debug", "queue", "archive", "delete", "unarchive", "completion", "apply", "a",
+    "exec-server", "migrate-rollouts", "migrate-nfs-db",
+}
 
 try:
     import tomllib
@@ -213,38 +225,189 @@ def create_router_thread(connection: ServerConnection, profile: dict, cwd: Path)
     return thread_id
 
 
-def marked_resume_id(terminal_args: list[str], markers: Path) -> str | None:
-    # The native picker owns session selection when no explicit ID is supplied.
-    if len(terminal_args) < 2 or terminal_args[0] != "resume":
-        return None
+def uuid_string(value: str) -> str | None:
     try:
-        thread_id = str(uuid.UUID(terminal_args[1]))
+        return str(uuid.UUID(value))
     except ValueError:
         return None
-    return thread_id if (markers / thread_id).is_file() else None
+
+
+def scan_arguments(arguments: list[str], start: int = 0):
+    """Find the command and selector without treating option values as positionals."""
+    index = start
+    options = True
+    while index < len(arguments):
+        argument = arguments[index]
+        if options and argument == "--":
+            options = False
+        elif options and argument.startswith("-") and argument != "-":
+            key, equals, value = argument.partition("=")
+            if not equals and key[:2] in VALUE_OPTIONS and not key.startswith("--") and len(key) > 2:
+                key, value = key[:2], key[2:]
+            elif not equals and key in VALUE_OPTIONS and index + 1 < len(arguments):
+                yield index, key, arguments[index + 1]
+                index += 2
+                continue
+            yield index, key, value or None
+        else:
+            yield index, None, argument
+        index += 1
+
+
+def session_command(arguments: list[str]):
+    command = next((item for item in scan_arguments(arguments) if item[1] is None), None)
+    if command and command[2] in {"exec", "e"}:
+        command = next((item for item in scan_arguments(arguments, command[0] + 1) if item[1] is None), None)
+    if command and command[2] in {"resume", "fork"} and "--" not in arguments[:command[0]]:
+        return command[0], command[2]
+    return None
+
+
+def list_threads(connection: ServerConnection, filters: dict):
+    while True:
+        response = connection.request(4, "thread/list", filters)
+        yield from response["data"]
+        cursor = response.get("nextCursor")
+        if not cursor:
+            break
+        filters = {**filters, "cursor": cursor}
+
+
+def choose_thread(connection: ServerConnection, options: dict, cwd: Path, target: str | None):
+    filters = {"currentAccountOnly": True, "sortKey": "updated_at", "modelProviders": []}
+    if "--include-non-interactive" in options:
+        filters["sourceKinds"] = ["cli", "vscode", "appServer", "exec", "unknown"]
+    if target is not None:
+        if thread_id := uuid_string(target):
+            return thread_id
+        for archived in (False, True):
+            for thread in list_threads(connection, {**filters, "searchTerm": target, "archived": archived}):
+                if thread.get("name") == target:
+                    return thread["id"]
+        raise RuntimeError(f"No session named {target!r} was found.")
+
+    if "--all" not in options:
+        filters["cwd"] = str(cwd)
+    if "--last" in options:
+        response = connection.request(4, "thread/list", {**filters, "limit": 1})
+        return response["data"][0]["id"] if response["data"] else None
+
+    if not sys.stdin.isatty():
+        raise RuntimeError("The session picker needs a terminal. Pass a session ID or --last.")
+    choices = []
+    for thread in list_threads(connection, {**filters, "limit": 25}):
+        choices.append(thread)
+        title = thread.get("name") or thread.get("preview") or "(no message yet)"
+        title = "".join(character for character in title if character.isprintable())
+        print(f"{len(choices):>3}. {title[:100]} [{thread['id']}]", file=sys.stderr)
+        if len(choices) % 25 == 0:
+            answer = input("Session number, Enter for more, or q to cancel: ").strip()
+            if answer:
+                break
+    else:
+        answer = input("Session number or q to cancel: ").strip() if choices else "q"
+    if answer.lower() == "q" or not answer:
+        return None
+    if not answer.isdecimal() or not 1 <= int(answer) <= len(choices):
+        raise RuntimeError("Invalid session number.")
+    return choices[int(answer) - 1]["id"]
 
 
 def launch_terminal(codex: str, terminal_args: list[str]) -> int:
+    transport = [] if any(key == "--remote" for _, key, _ in scan_arguments(terminal_args)) else ["--remote", "unix://"]
     return subprocess.call([
-        codex, "--remote", "unix://", "--approve-for-me", "--profile", "gpt", *terminal_args,
+        codex, *transport, "--approve-for-me", "--profile", "gpt", *terminal_args,
     ])
 
 
-def launch_resumed_router(codex: str, profile: dict, markers: Path, terminal_args: list[str]) -> int:
-    thread_id = marked_resume_id(terminal_args, markers)
-    if thread_id is None or COMPACT_LIMIT not in profile:
-        return launch_terminal(codex, terminal_args)
+def launch_standalone(codex: str, terminal_args: list[str]) -> int:
+    env = {**os.environ, "AGENT_ROLE": "router", "CONTEXT_CAP_MAIN": "185"}
+    options = {key for _, key, _ in scan_arguments(terminal_args) if key is not None}
+    defaults = [flag for flag in ("--no-daemon", "--approve-for-me") if flag not in options]
+    return subprocess.call([codex, *defaults, "--profile", "gpt", *terminal_args], env=env)
 
+
+def mark_router(markers: Path, thread: dict) -> str:
+    thread_id = str(uuid.UUID(thread["id"]))
+    markers.mkdir(parents=True, exist_ok=True)
+    (markers / thread_id).write_text(thread.get("sessionId") or "", encoding="utf-8")
+    return thread_id
+
+
+def start_router(codex: str, connection: ServerConnection, profile: dict, markers: Path, cwd: Path) -> str:
+    thread_id = create_router_thread(connection, profile, cwd)
+    # Verify the blank thread is visible to a second client before opening the TUI.
+    with server_connection(codex) as resumed:
+        thread = resumed.request(2, "thread/resume", {"threadId": thread_id})["thread"]
+    return mark_router(markers, thread)
+
+
+def launch_existing_router(codex: str, profile: dict, markers: Path, terminal_args: list[str], cwd: Path) -> int:
+    command = session_command(terminal_args)
+    if command is None:
+        raise RuntimeError("Expected a Codex resume or fork command.")
+    command_index, method = command
+    before = list(scan_arguments(terminal_args[:command_index]))
+    after = list(scan_arguments(terminal_args, command_index + 1))
+    options = {key: value for _, key, value in before + after if key is not None}
+    if options.keys() & {"--help", "-h", "--version", "-V", "--no-daemon"}:
+        return launch_standalone(codex, terminal_args)
+    if options.get("--remote") not in (None, "unix://"):
+        raise RuntimeError("The router launcher can only configure threads on the local server.")
+    selectors = [index for index, key, _ in after if key is None]
+    selector = selectors[0] if selectors else None
+    latest = "--last" in options
+    if latest and len(selectors) > 1:
+        raise RuntimeError("Use --last with at most one prompt, or pass a session ID and prompt without --last.")
+    target = terminal_args[selector] if selector is not None and not latest else None
+    selected_cwd = (cwd / (options.get("--cd") or options.get("-C") or ".")).resolve()
+    router_config = {key: profile[key] for key in (COMPACT_LIMIT, "agents", "features", "hooks") if key in profile}
+
+    start_daemon(codex)
     with server_connection(codex) as connection:
-        config = {key: profile[key] for key in (COMPACT_LIMIT, "agents", "features", "hooks") if key in profile}
-        connection.request(2, "thread/resume", {
-            "threadId": thread_id,
-            "excludeTurns": True,
-            "config": config,
-            "developerInstructions": profile.get("developer_instructions"),
-        })
+        thread_id = choose_thread(connection, options, selected_cwd, target)
+        if thread_id is None:
+            if not latest:
+                return 0
+            if any(value in {"exec", "e"} for _, key, value in before if key is None):
+                print("No matching session to resume.", file=sys.stderr)
+                return 1
+            thread_id = start_router(codex, connection, profile, markers, selected_cwd)
+        else:
+            thread_id = str(uuid.UUID(thread_id))
+            marker = markers / thread_id
+            if method == "resume":
+                prior = connection.request(5, "thread/read", {"threadId": thread_id})["thread"]
+            router_params = {
+                "threadId": thread_id,
+                "excludeTurns": True,
+                "config": router_config,
+                "developerInstructions": profile["developer_instructions"],
+            }
+            response = connection.request(2, f"thread/{method}", router_params)["thread"]
+            if method == "resume" and prior.get("status", {}).get("type") in {"active", "idle"}:
+                prior_session = prior.get("sessionId")
+                same_runtime = not prior_session or response.get("sessionId") == prior_session
+                known_router = marker.is_file() and marker.read_text(encoding="utf-8") == prior_session
+                if same_runtime and not known_router:
+                    # Codex retained a live runtime and ignored the instruction override.
+                    connection.request(6, "thread/unsubscribe", {"threadId": thread_id})
+                    response = connection.request(7, "thread/fork", router_params)["thread"]
+                    print("gpt: The original session is still open. Continuing its saved history in a new router thread.", file=sys.stderr)
+            thread_id = mark_router(markers, response)
+        launch_args = terminal_args.copy()
+        if method == "fork":
+            launch_args[command_index] = "resume"  # The server already created the fork.
+        if target is not None:
+            launch_args[selector] = thread_id
+        else:
+            launch_args.insert(command_index + 1, thread_id)
+        if latest:
+            for index, key, _ in reversed(after):
+                if key == "--last":
+                    del launch_args[index + 1]  # Insertion shifted the original index.
         connection.drain_while_attached()
-        return launch_terminal(codex, terminal_args)
+        return launch_terminal(codex, launch_args)
 
 
 def main() -> int:
@@ -254,6 +417,7 @@ def main() -> int:
     parser.add_argument("--cwd", type=Path, default=Path.cwd())
     parser.add_argument("--launch", action="store_true")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--dispatch", action="store_true")
     parser.add_argument("terminal_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     profile = tomllib.loads(args.profile.read_text(encoding="utf-8-sig"))
@@ -263,18 +427,19 @@ def main() -> int:
     if terminal_args[:1] == ["--"]:
         terminal_args = terminal_args[1:]
 
-    start_daemon(args.codex)
     if args.resume:
-        return launch_resumed_router(args.codex, profile, markers, terminal_args)
+        return launch_existing_router(args.codex, profile, markers, terminal_args, args.cwd)
+    if args.dispatch:
+        if session_command(terminal_args):
+            return launch_existing_router(args.codex, profile, markers, terminal_args, args.cwd)
+        simple_prompt = len(terminal_args) == 1 and not terminal_args[0].startswith("-") and terminal_args[0] not in COMMANDS
+        if terminal_args and not simple_prompt:
+            return launch_standalone(args.codex, terminal_args)
+        args.launch = True
 
+    start_daemon(args.codex)
     with server_connection(args.codex) as connection:
-        thread_id = create_router_thread(connection, profile, args.cwd)
-        # Verify the saved blank thread is visible to another client while the
-        # creator remains subscribed with the router profile.
-        with server_connection(args.codex) as resumed:
-            resumed.request(2, "thread/resume", {"threadId": thread_id})
-        markers.mkdir(parents=True, exist_ok=True)
-        (markers / thread_id).touch(exist_ok=True)
+        thread_id = start_router(args.codex, connection, profile, markers, args.cwd)
         if not args.launch:
             print(thread_id)
             return 0
@@ -286,6 +451,6 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (ConnectionError, OSError, RuntimeError, TimeoutError, KeyError, ValueError) as exc:
+    except (ConnectionError, EOFError, OSError, RuntimeError, TimeoutError, KeyError, ValueError) as exc:
         print(f"Router startup failed: {exc}", file=sys.stderr)
         sys.exit(1)

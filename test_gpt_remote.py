@@ -28,54 +28,6 @@ thread_start = load_module("gpt_thread", ROOT / "bin" / "gpt_thread.py")
 context_cap = load_module("context_cap", ROOT / "hooks" / "context_cap.py")
 
 
-class RouterTerminalTests(unittest.TestCase):
-    def test_marked_resume_keeps_configured_subscription_during_terminal(self):
-        thread_id = "123e4567-e89b-12d3-a456-426614174000"
-        terminal_args = ["resume", thread_id, "continue"]
-        events = mock.Mock()
-        with tempfile.TemporaryDirectory() as directory:
-            markers = Path(directory)
-            (markers / thread_id).touch()
-            profile = {
-                "model_auto_compact_token_limit": 202000,
-                "agents": {"default_subagent_reasoning_effort": "high"},
-                "developer_instructions": "Route the thread.",
-            }
-            with (
-                mock.patch.object(thread_start, "ServerConnection", return_value=events.connection),
-                mock.patch.object(thread_start, "launch_terminal", events.launch),
-            ):
-                thread_start.launch_resumed_router("codex", profile, markers, terminal_args)
-        self.assertEqual(events.mock_calls, [
-            mock.call.connection.connect(),
-            mock.call.connection.request(2, "thread/resume", {
-                "threadId": thread_id,
-                "excludeTurns": True,
-                "config": {
-                    "model_auto_compact_token_limit": 202000,
-                    "agents": {"default_subagent_reasoning_effort": "high"},
-                },
-                "developerInstructions": "Route the thread.",
-            }),
-            mock.call.connection.drain_while_attached(),
-            mock.call.launch("codex", terminal_args),
-            mock.call.connection.close(),
-        ])
-
-    def test_unmarked_thread_still_uses_native_resume(self):
-        terminal_args = ["resume", "123e4567-e89b-12d3-a456-426614174000"]
-        with tempfile.TemporaryDirectory() as directory:
-            with (
-                mock.patch.object(thread_start, "ServerConnection") as connection,
-                mock.patch.object(thread_start, "launch_terminal", return_value=7) as launch,
-            ):
-                profile = {"model_auto_compact_token_limit": 202000}
-                result = thread_start.launch_resumed_router("codex", profile, Path(directory), terminal_args)
-            self.assertEqual(result, 7)
-            connection.assert_not_called()
-            launch.assert_called_once_with("codex", terminal_args)
-
-
 class RemoteRouterStartTests(unittest.TestCase):
     def test_new_thread_receives_router_settings_and_hook_marker(self):
         thread_id = "123e4567-e89b-12d3-a456-426614174000"
@@ -97,25 +49,14 @@ class RemoteRouterStartTests(unittest.TestCase):
             connection = mock.Mock()
             connection.request.return_value = {"thread": {"id": thread_id}}
             resumed = mock.Mock()
-            def launch(codex, terminal_args):
-                self.assertEqual(codex, "codex")
-                self.assertEqual(terminal_args, ["resume", thread_id, "first prompt"])
-                resumed.close.assert_called_once()
-                connection.close.assert_not_called()
-                connection.drain_while_attached.assert_called_once()
-                self.assertTrue((codex_home / "router-threads" / thread_id).is_file())
-                return 0
-
-            args = [
-                "gpt_thread.py", "--codex", "codex", "--profile", str(profile),
-                "--launch", "--", "first prompt",
-            ]
+            resumed.request.return_value = {"thread": {"id": thread_id, "sessionId": "router-runtime"}}
+            output = io.StringIO()
             with (
                 mock.patch.dict(os.environ, {"CODEX_HOME": directory, "AGENT_ROLE": "router", "CONTEXT_CAP_MAIN": "185"}),
-                mock.patch.object(sys, "argv", args),
+                mock.patch.object(sys, "argv", ["gpt_thread.py", "--codex", "codex", "--profile", str(profile)]),
                 mock.patch.object(thread_start.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as daemon_run,
                 mock.patch.object(thread_start, "ServerConnection", side_effect=[connection, resumed]),
-                mock.patch.object(thread_start, "launch_terminal", side_effect=launch) as terminal,
+                contextlib.redirect_stdout(output),
             ):
                 self.assertEqual(thread_start.main(), 0)
                 daemon_environment = daemon_run.call_args.kwargs["env"]
@@ -135,8 +76,8 @@ class RemoteRouterStartTests(unittest.TestCase):
                 ):
                     self.assertEqual(context_cap.main(), 0)
                 self.assertIn("re-read your one-page state file", compact_output.getvalue())
-            terminal.assert_called_once()
-            connection.close.assert_called_once()
+            self.assertEqual(output.getvalue().strip(), thread_id)
+            self.assertEqual((codex_home / "router-threads" / thread_id).read_text(), "router-runtime")
             _, method, params = connection.request.call_args_list[0].args
             self.assertEqual(method, "thread/start")
             self.assertEqual(params["developerInstructions"], "Route this thread.")
@@ -234,6 +175,98 @@ class RemoteRouterStartTests(unittest.TestCase):
                     if attempt == 19:
                         raise
                     time.sleep(0.5)
+
+
+class RouterResumeTests(unittest.TestCase):
+    previous = "123e4567-e89b-12d3-a456-426614174000"
+    fork = "123e4567-e89b-12d3-a456-426614174001"
+    profile = {"developer_instructions": "Route this session.", thread_start.COMPACT_LIMIT: 202000}
+
+    def setUp(self):
+        temporary = self.enterContext(tempfile.TemporaryDirectory())
+        self.cwd = Path(temporary)
+        self.markers = self.cwd / "router-threads"
+        self.connection = self.enterContext(mock.patch.object(thread_start, "server_connection")).return_value.__enter__.return_value
+        self.enterContext(mock.patch.object(thread_start, "start_daemon"))
+        self.launch = self.enterContext(mock.patch.object(thread_start, "launch_terminal", return_value=0))
+        self.status = "notLoaded"
+        self.runtime = "router-runtime"
+        self.connection.request.side_effect = self.request
+
+    def request(self, _, method, params):
+        if method == "thread/list":
+            return {"data": [{"id": self.previous, "name": "A session"}]}
+        if method == "thread/read":
+            return {"thread": {"id": self.previous, "sessionId": "old-runtime", "status": {"type": self.status}}}
+        if method == "thread/unsubscribe":
+            self.assertEqual(params, {"threadId": self.previous})
+            return {}
+        if method in {"thread/resume", "thread/fork"}:
+            self.assertEqual(params["threadId"], self.previous)
+            self.assertEqual(params["developerInstructions"], self.profile["developer_instructions"])
+            self.assertEqual(params["config"], {thread_start.COMPACT_LIMIT: 202000})
+            return {"thread": {"id": self.fork if method == "thread/fork" else self.previous, "sessionId": self.runtime}}
+        raise AssertionError(method)
+
+    def run_launcher(self, *args):
+        return thread_start.launch_existing_router("codex", self.profile, self.markers, list(args), self.cwd)
+
+    def test_last_promotes_unmarked_thread_and_keeps_prompt(self):
+        self.assertEqual(self.run_launcher("-C", "subdir", "resume", "--last", "continue work"), 0)
+        self.connection.request.assert_any_call(4, "thread/list", {
+            "currentAccountOnly": True, "modelProviders": [], "sortKey": "updated_at",
+            "cwd": str(self.cwd / "subdir"), "limit": 1,
+        })
+        self.launch.assert_called_once_with("codex", ["-C", "subdir", "resume", self.previous, "continue work"])
+        self.assertEqual((self.markers / self.previous).read_text(), self.runtime)
+
+    def test_explicit_id_and_name(self):
+        for target in (self.previous, "A session"):
+            self.run_launcher("resume", target, "continue work")
+            self.launch.assert_called_with("codex", ["resume", self.previous, "continue work"])
+
+    def test_picker_all_promotes_selected_thread(self):
+        with (mock.patch.object(sys.stdin, "isatty", return_value=True),
+              mock.patch("builtins.input", return_value="1"),
+              contextlib.redirect_stderr(io.StringIO())):
+            self.run_launcher("resume", "--all")
+        first_params = self.connection.request.call_args_list[0].args[2]
+        self.assertNotIn("cwd", first_params)
+        self.launch.assert_called_once_with("codex", ["resume", self.previous, "--all"])
+
+    def test_exec_resume_and_fork(self):
+        self.run_launcher("exec", "--json", "resume", "--last", "continue work")
+        self.launch.assert_called_with("codex", ["exec", "--json", "resume", self.previous, "continue work"])
+        self.run_launcher("fork", "--last")
+        self.launch.assert_called_with("codex", ["resume", self.fork])
+        self.assertEqual((self.markers / self.fork).read_text(), self.runtime)
+
+    def test_explicit_no_daemon_uses_the_router_profile_once(self):
+        with mock.patch.object(thread_start.subprocess, "call", return_value=0) as invoke:
+            self.assertEqual(self.run_launcher("--no-daemon", "resume", "--last"), 0)
+        self.assertEqual(invoke.call_args.args[0], [
+            "codex", "--approve-for-me", "--profile", "gpt", "--no-daemon", "resume", "--last",
+        ])
+        self.assertEqual(invoke.call_args.kwargs["env"]["AGENT_ROLE"], "router")
+
+    def test_attached_unmarked_session_opens_a_router_fork(self):
+        for status in ("active", "idle"):
+            with self.subTest(status=status), contextlib.redirect_stderr(io.StringIO()) as log:
+                self.status = status
+                self.runtime = "old-runtime"
+                self.assertEqual(self.run_launcher("resume", "--last", "continue work"), 0)
+                self.assertIn("new router thread", log.getvalue())
+        self.assertEqual((self.markers / self.fork).read_text(), self.runtime)
+        self.assertFalse((self.markers / self.previous).exists())
+        self.launch.assert_called_with("codex", ["resume", self.fork, "continue work"])
+
+    def test_idle_session_can_be_rebuilt_and_loaded_router_can_be_rejoined(self):
+        self.status = "idle"
+        self.run_launcher("resume", self.previous)
+        (self.markers / self.previous).write_text("old-runtime")
+        self.runtime = "old-runtime"
+        self.run_launcher("resume", self.previous)
+        self.assertEqual(self.launch.call_count, 2)
 
 
 if __name__ == "__main__":

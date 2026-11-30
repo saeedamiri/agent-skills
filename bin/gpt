@@ -5,19 +5,5 @@ setup_home="${CODEX_HOME:-$HOME/.codex}"
 if [ ! -f "$setup_home/gpt.config.toml" ]; then
     "$(command -v python3 || command -v python)" "$here/install.py" codex >/dev/null || exit $?
 fi
-case "$#:$1" in
-    0:* ) new_thread=yes ;;
-    1:resume|1:fork|1:agents|1:exec|1:review|1:login|1:logout|1:mcp|1:plugin|1:app-server|1:remote-control|1:app|1:cloud|1:features|1:help|1:update|1:doctor|1:sandbox|1:debug|1:queue|1:archive|1:delete|1:unarchive|1:-*) new_thread=no ;;
-    1:* ) new_thread=yes ;;
-    * ) new_thread=no ;;
-esac
-if [ "$new_thread" = yes ]; then
-    python_bin="$(command -v python3 || command -v python)"
-    exec "$python_bin" "$here/bin/gpt_thread.py" --codex "$(command -v codex)" --profile "$setup_home/gpt.config.toml" --launch -- "$@"
-fi
-if [ "$1" = resume ]; then
-    python_bin="$(command -v python3 || command -v python)"
-    AGENT_ROLE= CONTEXT_CAP_MAIN= exec "$python_bin" "$here/bin/gpt_thread.py" --codex "$(command -v codex)" --profile "$setup_home/gpt.config.toml" --resume -- "$@"
-fi
-export AGENT_ROLE=router CONTEXT_CAP_MAIN=185
-exec codex --no-daemon --approve-for-me --profile gpt "$@"
+python_bin="$(command -v python3 || command -v python)"
+exec "$python_bin" "$here/bin/gpt_thread.py" --codex "$(command -v codex)" --profile "$setup_home/gpt.config.toml" --dispatch -- "$@"
