@@ -323,8 +323,6 @@ def launch_terminal(codex: str, terminal_args: list[str]) -> int:
     arguments = list(scan_arguments(terminal_args))
     transport = [] if any(key == "--remote" for _, key, _ in arguments) else ["--remote", "unix://"]
     command = next((value for _, key, value in arguments if key is None), None)
-    # REVIEW [P1]: Remote exec resume rejects the profile and approval flags before it connects.
-    # Reproduce with test_exec_resume_omits_server_configuration_from_remote_command.
     if command in {"exec", "e"}:
         terminal_args = terminal_args.copy()
         for index, key, _ in reversed(arguments):
