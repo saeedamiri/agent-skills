@@ -200,7 +200,9 @@ class RouterResumeTests(unittest.TestCase):
         self.markers = self.cwd / "router-threads"
         self.connection = self.enterContext(mock.patch.object(thread_start, "server_connection")).return_value.__enter__.return_value
         self.enterContext(mock.patch.object(thread_start, "start_daemon"))
-        self.launch = self.enterContext(mock.patch.object(thread_start, "launch_terminal", return_value=0))
+        self.launch = self.enterContext(mock.patch.object(
+            thread_start, "launch_terminal", wraps=thread_start.launch_terminal, return_value=0,
+        ))
         self.status = "notLoaded"
         self.runtime = "router-runtime"
         self.connection.request.side_effect = self.request
@@ -252,6 +254,39 @@ class RouterResumeTests(unittest.TestCase):
         self.run_launcher("fork", "--last")
         self.launch.assert_called_with("codex", ["resume", self.fork])
         self.assertEqual((self.markers / self.fork).read_text(), self.runtime)
+
+    def test_exec_resume_dispatch_applies_server_settings_and_keeps_output_and_prompt(self):
+        profile = self.cwd / "router.toml"
+        profile.write_text('developer_instructions = "Route this session."\n'
+                           'model_auto_compact_token_limit = 202000\n', encoding="utf-8")
+        self.launch.return_value = mock.DEFAULT
+        with (
+            mock.patch.dict(os.environ, {"CODEX_HOME": str(self.cwd)}),
+            mock.patch.object(sys, "argv", [
+                "gpt_thread.py", "--codex", "native-cli", "--profile", str(profile),
+                "--cwd", str(self.cwd), "--dispatch", "--", "e", "--color", "never", "--json",
+                "-C", "subdir", "--remote", "unix://", "resume", "--last", "--all",
+                "--include-non-interactive", "--", "--all",
+            ]),
+            mock.patch.object(thread_start.subprocess, "call", return_value=0) as invoke,
+        ):
+            self.assertEqual(thread_start.main(), 0)
+
+        filters = self.connection.request.call_args_list[0].args[2]
+        self.assertNotIn("cwd", filters)
+        self.assertIn("exec", filters["sourceKinds"])
+        self.connection.request.assert_any_call(2, "thread/resume", {
+            "threadId": self.previous, "excludeTurns": True,
+            "config": {thread_start.COMPACT_LIMIT: 202000},
+            "developerInstructions": self.profile["developer_instructions"],
+            "cwd": str(self.cwd / "subdir"), "approvalPolicy": "on-request",
+            "approvalsReviewer": "auto_review", "sandbox": "workspace-write",
+        })
+        self.connection.drain_while_attached.assert_called_once()
+        invoke.assert_called_once_with([
+            "native-cli", "e", "--color", "never", "--json", "--remote", "unix://",
+            "resume", self.previous, "--", "--all",
+        ])
 
     def test_explicit_no_daemon_uses_the_router_profile_once(self):
         with mock.patch.object(thread_start.subprocess, "call", return_value=0) as invoke:

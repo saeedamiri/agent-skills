@@ -23,7 +23,7 @@ VALUE_OPTIONS = {
     "-a", "--ask-for-approval", "--add-dir", "-C", "--cd", "-c", "--config", "--enable",
     "--disable", "-i", "--image", "--local-provider", "-m", "--model", "-p", "--profile",
     "--remote", "--remote-auth-token-env", "-s", "--sandbox", "-o", "--output-last-message",
-    "--output-schema", "--thread-source", "--cyber-access-program",
+    "--output-schema", "--color", "--thread-source", "--cyber-access-program",
 }
 COMMANDS = {
     "resume", "fork", "agents", "exec", "e", "review", "login", "logout", "mcp", "plugin",
@@ -204,15 +204,21 @@ def server_connection(codex: str):
         connection.close()
 
 
+def router_permissions(profile: dict) -> dict:
+    return {
+        "approvalPolicy": profile.get("approval_policy", "on-request"),
+        "approvalsReviewer": profile.get("approvals_reviewer", "auto_review"),
+        "sandbox": profile.get("sandbox_mode", "workspace-write"),
+    }
+
+
 def create_router_thread(connection: ServerConnection, profile: dict, cwd: Path) -> str:
     thread_config = dict(profile)
     thread_config.pop("developer_instructions")
     result = connection.request(2, "thread/start", {
         "cwd": str(cwd.resolve()),
         "model": profile.get("model"),
-        "approvalPolicy": profile.get("approval_policy", "on-request"),
-        "approvalsReviewer": profile.get("approvals_reviewer", "auto_review"),
-        "sandbox": profile.get("sandbox_mode", "workspace-write"),
+        **router_permissions(profile),
         "developerInstructions": profile["developer_instructions"],
         "config": thread_config,
         "threadSource": "user",
@@ -314,9 +320,19 @@ def choose_thread(connection: ServerConnection, options: dict, cwd: Path, target
 
 
 def launch_terminal(codex: str, terminal_args: list[str]) -> int:
-    transport = [] if any(key == "--remote" for _, key, _ in scan_arguments(terminal_args)) else ["--remote", "unix://"]
+    arguments = list(scan_arguments(terminal_args))
+    transport = [] if any(key == "--remote" for _, key, _ in arguments) else ["--remote", "unix://"]
+    command = next((value for _, key, value in arguments if key is None), None)
     # REVIEW [P1]: Remote exec resume rejects the profile and approval flags before it connects.
     # Reproduce with test_exec_resume_omits_server_configuration_from_remote_command.
+    if command in {"exec", "e"}:
+        terminal_args = terminal_args.copy()
+        for index, key, _ in reversed(arguments):
+            if key in {"--cd", "-C"} and terminal_args[index] == key:
+                del terminal_args[index:index + 2]
+            elif key in {"--cd", "-C", "--all", "--include-non-interactive"}:
+                del terminal_args[index]
+        return subprocess.call([codex, *transport, *terminal_args])
     return subprocess.call([
         codex, *transport, "--approve-for-me", "--profile", "gpt", *terminal_args,
     ])
@@ -351,6 +367,7 @@ def launch_existing_router(codex: str, profile: dict, markers: Path, terminal_ar
     command_index, method = command
     before = list(scan_arguments(terminal_args[:command_index]))
     after = list(scan_arguments(terminal_args, command_index + 1))
+    is_exec = any(value in {"exec", "e"} for _, key, value in before if key is None)
     options = {key: value for _, key, value in before + after if key is not None}
     if options.keys() & {"--help", "-h", "--version", "-V", "--no-daemon"}:
         return launch_standalone(codex, terminal_args)
@@ -362,7 +379,8 @@ def launch_existing_router(codex: str, profile: dict, markers: Path, terminal_ar
     if latest and len(selectors) > 1:
         raise RuntimeError("Use --last with at most one prompt, or pass a session ID and prompt without --last.")
     target = terminal_args[selector] if selector is not None and not latest else None
-    selected_cwd = (cwd / (options.get("--cd") or options.get("-C") or ".")).resolve()
+    requested_cwd = options.get("--cd") or options.get("-C")
+    selected_cwd = (cwd / (requested_cwd or ".")).resolve()
     router_config = {key: profile[key] for key in (COMPACT_LIMIT, "agents", "features", "hooks") if key in profile}
 
     start_daemon(codex)
@@ -371,7 +389,7 @@ def launch_existing_router(codex: str, profile: dict, markers: Path, terminal_ar
         if thread_id is None:
             if not latest:
                 return 0
-            if any(value in {"exec", "e"} for _, key, value in before if key is None):
+            if is_exec:
                 print("No matching session to resume.", file=sys.stderr)
                 return 1
             thread_id = start_router(codex, connection, profile, markers, selected_cwd)
@@ -386,6 +404,10 @@ def launch_existing_router(codex: str, profile: dict, markers: Path, terminal_ar
                 "config": router_config,
                 "developerInstructions": profile["developer_instructions"],
             }
+            if is_exec:
+                router_params.update(router_permissions(profile))
+                if requested_cwd is not None:
+                    router_params["cwd"] = str(selected_cwd)
             response = connection.request(2, f"thread/{method}", router_params)["thread"]
             if method == "resume" and prior.get("status", {}).get("type") in {"active", "idle"}:
                 prior_session = prior.get("sessionId")
