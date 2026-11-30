@@ -315,6 +315,8 @@ def choose_thread(connection: ServerConnection, options: dict, cwd: Path, target
 
 def launch_terminal(codex: str, terminal_args: list[str]) -> int:
     transport = [] if any(key == "--remote" for _, key, _ in scan_arguments(terminal_args)) else ["--remote", "unix://"]
+    # REVIEW [P1]: Remote exec resume rejects the profile and approval flags before it connects.
+    # Reproduce with test_exec_resume_omits_server_configuration_from_remote_command.
     return subprocess.call([
         codex, *transport, "--approve-for-me", "--profile", "gpt", *terminal_args,
     ])

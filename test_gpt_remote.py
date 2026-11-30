@@ -29,6 +29,18 @@ context_cap = load_module("context_cap", ROOT / "hooks" / "context_cap.py")
 
 
 class RemoteRouterStartTests(unittest.TestCase):
+    def test_exec_resume_omits_server_configuration_from_remote_command(self):
+        thread_id = "123e4567-e89b-12d3-a456-426614174000"
+        with mock.patch.object(thread_start.subprocess, "call", return_value=0) as invoke:
+            result = thread_start.launch_terminal("codex", ["exec", "--json", "resume", thread_id, "Continue"])
+
+        self.assertEqual(result, 0)
+        command = invoke.call_args.args[0]
+        self.assertIn("--remote", command)
+        self.assertIn(thread_id, command)
+        self.assertNotIn("--profile", command)
+        self.assertNotIn("--approve-for-me", command)
+
     def test_new_thread_receives_router_settings_and_hook_marker(self):
         thread_id = "123e4567-e89b-12d3-a456-426614174000"
         with tempfile.TemporaryDirectory() as directory:
