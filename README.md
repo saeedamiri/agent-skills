@@ -92,13 +92,22 @@ the repository's router instructions before dispatching. It starts with
 **Workspace (Approve for me)** permissions: sandbox escalation requests go to
 automatic review. This does not grant push, merge or deployment authority.
 
-Only this launch sets `AGENT_ROLE=router` and `CONTEXT_CAP_MAIN=185`, enables
-hooks, and requests automatic compaction at 202k tokens. The hook reminds the
-router to save its one-page state at 185k, then to re-read it and reconcile from
-git after compaction, before the next model request. The command uses
-`--no-daemon` so the session and its hooks inherit the router environment.
-Normal `codex` sessions keep their existing settings; the Claude Code `router`
-command is unchanged. Arguments pass through, including resume options.
+For a new session, `gpt` starts the managed local background server and creates
+a persistent thread with the router profile's instructions, permissions and
+202k compaction setting. The launcher keeps its configured server session
+attached while the terminal is open. Use `gpt resume <thread-id>` to restore the
+router profile when reopening a marked thread. The native picker remains
+available when you omit the ID. The hook identifies router threads from a local
+marker and reminds the router to save its one-page state at 185k, then to re-read it and
+reconcile from git after compaction. The terminal attaches to that thread through
+the local server, where `/rc` can enable remote control and pair a device. The
+new thread is named `Router in <directory>` so it can be resumed before its first
+prompt. This launch requires Python 3.11 or newer. `gpt "prompt"` starts the same way.
+
+`gpt resume` and `gpt resume <session-id>` connect to the local server. Other
+command forms retain the standalone launch path. Newly created router threads
+retain their marker when resumed from another device. Existing standalone router
+threads can be resumed through the server after their current terminal turn ends.
 
 The installer registers the tool hooks and the `SessionStart` compaction hook,
 including when upgrading an installation that already has the tool hooks.
@@ -124,9 +133,9 @@ roles sharing a model also share its native compaction point. That point may be
 below a policy warning and never increases the model's context window. A role
 without an explicit configuration also uses its selected model's default.
 
-Use a CLI version supporting `--approve-for-me`, `--no-daemon`, profile
+Use a CLI version supporting `--approve-for-me`, `--remote unix://`, profile
 files, the documented hook events and `subagent_default_context_limits`
-(verified with 0.169.0). To install just
+(verified with 0.172.0). To install just
 this adapter and put the commands on your PATH, run `python install.py codex`.
 The installer adds the child context default setting to an existing router
 profile if the setting is absent. It saves the exact prior bytes beside the
@@ -138,6 +147,15 @@ Python 3.9 and 3.10 leave it untouched and report that requirement. Invalid
 TOML or a non-table `features` value is also reported and left untouched.
 Quoted keys, dotted keys and inline feature tables are supported. Each edit
 must parse and change only the missing setting before any file is written.
+
+The [GPT router worker selection reference](cycle-router/gpt-routing.md)
+specifies per-assignment model and reasoning choices. The GPT launcher profile
+uses its own role files so the separate router command can keep its adapter.
+
+The [Advisor protocol](cycle-router/gpt-advisor.md) lets the GPT router and
+its workers consult the newest available Astra model at max effort for a
+genuinely hard decision or a stalled plan. Bring the relevant findings and
+ask for direction in a fresh context.
 
 ## Router sessions compact on their own (Claude Code)
 

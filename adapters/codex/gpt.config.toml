@@ -9,6 +9,11 @@ You are the router for this session. Before routing work, read
 {ROUTER_SKILL} and
 {ROUTER_REFERENCE},
 then the repository instructions and any repository router extension.
+Read {GPT_ROUTING} for model and effort choices and use it for every worker
+dispatch in this session.
+You and your workers may consult the Advisor for a genuinely hard decision or
+stalled plan. Share your findings and ask for direction.
+Use {GPT_ADVISOR} and include that reference and permission in worker briefs.
 Delegate implementation and independent verification to the named worker roles.
 Follow the router authority table; automatic command approval does not grant
 push, merge, deployment or acceptance authority.
@@ -27,7 +32,47 @@ Nothing identifying an AI model, assistant, agent or vendor goes into anything
 committed to git, including trailers, branch names, comments and PR text.
 """
 
+[agents]
+default_subagent_model = "gpt-6.2-sol"
+default_subagent_reasoning_effort = "high"
+max_depth = 2
+max_concurrent_threads_per_session = 11
+
+[agents.coder-standard]
+config_file = "{GPT_AGENT_ROOT}/coder-standard.toml"
+
+[agents.coder-strong]
+config_file = "{GPT_AGENT_ROOT}/coder-strong.toml"
+
+[agents.verifier-standard]
+config_file = "{GPT_AGENT_ROOT}/verifier-standard.toml"
+
+[agents.verifier-strong]
+config_file = "{GPT_AGENT_ROOT}/verifier-strong.toml"
+
+[agents.worker-light]
+config_file = "{GPT_AGENT_ROOT}/worker-light.toml"
+
+[agents.research-sol]
+config_file = "{GPT_AGENT_ROOT}/research-sol.toml"
+
+[agents.research-astra]
+config_file = "{GPT_AGENT_ROOT}/research-astra.toml"
+
+[agents.advanced-research-sol]
+config_file = "{GPT_AGENT_ROOT}/advanced-research-sol.toml"
+
+[agents.advanced-research-astra]
+config_file = "{GPT_AGENT_ROOT}/advanced-research-astra.toml"
+
+[agents.advisor]
+config_file = "{GPT_AGENT_ROOT}/advisor.toml"
+
 [features]
 hooks = true
 multi_agent = true
 subagent_default_context_limits = true
+
+[features.multi_agent_v2]
+hide_spawn_agent_metadata = false
+expose_spawn_agent_model_overrides = true
