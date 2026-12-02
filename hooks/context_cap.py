@@ -253,6 +253,17 @@ def handle_antigravity(data: dict) -> int:
         if kind == "main" and not is_router(data):
             print("{}")
             return 0
+        # Persist router marker so resuming later with plain `agy -c` / `/resume` keeps router hooks active.
+        conv_id = data.get("conversationId")
+        if kind == "main" and isinstance(conv_id, str) and conv_id and os.environ.get("AGENT_ROLE", "").lower() == "router":
+            agy_home = Path(os.environ.get("ANTIGRAVITY_CLI_HOME") or Path.home() / ".gemini" / "antigravity-cli")
+            marker = agy_home / "agi-router-sessions" / conv_id
+            if not marker.is_file():
+                try:
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    marker.write_text("", encoding="utf-8")
+                except OSError:
+                    pass
         if tokens is None:
             print("{}")
             return 0

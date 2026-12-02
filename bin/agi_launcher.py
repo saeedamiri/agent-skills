@@ -412,35 +412,38 @@ def build_router_command(
 
     if not info["has_model"]:
         effort_override = info["effort_value"] or os.environ.get("AGI_EFFORT", "").strip() or None
-        if non_router_agent and "carbon" in agent_name:
-            workhorse = resolve_role("workhorse", catalog, config)
-            _, wf, _ = split_gemini_slug(workhorse["slug"] or "")
-            resolved = resolve_role(
-                "advisor",
-                catalog,
-                config,
-                effort_override=effort_override,
-                exclude_families={wf} if wf else set(),
-            )
-        elif non_router_agent and agent_name == "worker-light":
-            resolved = resolve_role("light", catalog, config, effort_override=effort_override)
-        else:
-            if non_router_agent and agent_name.startswith("advanced-research-") and not effort_override:
-                effort_override = "xhigh"
-            resolved = resolve_role("workhorse", catalog, config, effort_override=effort_override)
-        slug = resolved["slug"]
-        if resolved["note"]:
-            notes.append(resolved["note"])
-        if slug:
-            cmd.extend(["--model", slug])
-            # If user didn't pass --effort and the resolved slug already encodes effort, avoid redundant --effort.
-            _, _, slug_effort = split_gemini_slug(slug)
-            if effort_override and not info["has_effort"] and slug_effort != effort_override.lower():
-                cmd.extend(["--effort", effort_override])
+        explicit_env_model = bool(os.environ.get("AGI_MODEL", "").strip())
+        # On resume, preserve the conversation's saved model unless the user asked to override it.
+        if not info["is_resume"] or effort_override or explicit_env_model:
+            if non_router_agent and "carbon" in agent_name:
+                workhorse = resolve_role("workhorse", catalog, config)
+                _, wf, _ = split_gemini_slug(workhorse["slug"] or "")
+                resolved = resolve_role(
+                    "advisor",
+                    catalog,
+                    config,
+                    effort_override=effort_override,
+                    exclude_families={wf} if wf else set(),
+                )
+            elif non_router_agent and agent_name == "worker-light":
+                resolved = resolve_role("light", catalog, config, effort_override=effort_override)
+            else:
+                if non_router_agent and agent_name.startswith("advanced-research-") and not effort_override:
+                    effort_override = "xhigh"
+                resolved = resolve_role("workhorse", catalog, config, effort_override=effort_override)
+            slug = resolved["slug"]
+            if resolved["note"]:
+                notes.append(resolved["note"])
+            if slug:
+                cmd.extend(["--model", slug])
+                # If user didn't pass --effort and the resolved slug already encodes effort, avoid redundant --effort.
+                _, _, slug_effort = split_gemini_slug(slug)
+                if effort_override and not info["has_effort"] and slug_effort != effort_override.lower():
+                    cmd.extend(["--effort", effort_override])
 
-    # Bare positional prompt (`agi "Route next package"`) becomes `-i "..."` for interactive router start.
+    # Bare positional prompt (`agi "Route next package"` or `agi -c "Continue"`) becomes `-i "..."`.
     pos_idx = info["first_positional_index"]
-    if pos_idx is not None and not info["is_print"] and not info["is_resume"]:
+    if pos_idx is not None and not info["is_print"]:
         prompt_text = args.pop(pos_idx)
         args.extend(["-i", prompt_text])
 

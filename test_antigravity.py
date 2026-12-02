@@ -101,16 +101,28 @@ class AgiLauncherTests(unittest.TestCase):
         cmd_prompt, _, _ = agi_launcher.build_router_command("agy", ["Route next package"], self.catalog, self.config)
         self.assertEqual(cmd_prompt[-2:], ["-i", "Route next package"])
 
-        # Resume must NOT pass --agent agi-router (switching agents forks the conversation).
+        # Resume must NOT pass --agent agi-router (switching agents forks the conversation)
+        # and must preserve the conversation's saved model unless overridden.
         cmd_resume, env_resume, _ = agi_launcher.build_router_command("agy", ["resume"], self.catalog, self.config)
         self.assertNotIn("--agent", cmd_resume)
+        self.assertNotIn("--model", cmd_resume)
         self.assertIn("--continue", cmd_resume)
         self.assertEqual(env_resume, {"AGENT_ROLE": "router"})
 
-        cmd_resume_id, _, _ = agi_launcher.build_router_command("agy", ["resume", "conv-123"], self.catalog, self.config)
+        cmd_resume_id, _, _ = agi_launcher.build_router_command(
+            "agy", ["resume", "conv-123", "Continue routing"], self.catalog, self.config
+        )
         self.assertNotIn("--agent", cmd_resume_id)
+        self.assertNotIn("--model", cmd_resume_id)
         self.assertIn("--resume", cmd_resume_id)
         self.assertIn("conv-123", cmd_resume_id)
+        self.assertEqual(cmd_resume_id[-2:], ["-i", "Continue routing"])
+
+        cmd_c_flag, _, _ = agi_launcher.build_router_command("agy", ["-c", "Next step"], self.catalog, self.config)
+        self.assertNotIn("--agent", cmd_c_flag)
+        self.assertNotIn("--model", cmd_c_flag)
+        self.assertIn("-c", cmd_c_flag)
+        self.assertEqual(cmd_c_flag[-2:], ["-i", "Next step"])
 
         # Direct agy subcommands pass straight through.
         cmd_sub, env_sub, _ = agi_launcher.build_router_command("agy", ["plugin", "list"], self.catalog, self.config)
@@ -296,26 +308,28 @@ class AntigravityContextCapTests(unittest.TestCase):
             })
             self.assertEqual(non_router, {})
 
-            # Router gets 185k reminder with /compact guidance, then suppressed until +40k.
+            # Router gets 185k reminder with /compact guidance and writes a session marker.
+            cli_home = d / "agy-cli"
             warn1 = self._run_hook({
                 "hookEventName": "PreInvocation",
                 "conversationId": conv_id,
                 "transcriptPath": str(t),
                 "modelName": "gemini-4-neon-high",
-            }, env_extra={"AGENT_ROLE": "router"})
+            }, env_extra={"AGENT_ROLE": "router", "ANTIGRAVITY_CLI_HOME": str(cli_home)})
             msg1 = warn1["injectSteps"][0]["systemMessage"]["systemMessage"]
             self.assertIn("190k", msg1)
             self.assertIn("/compact", msg1)
+            self.assertTrue((cli_home / "agi-router-sessions" / conv_id).is_file())
 
             warn2 = self._run_hook({
                 "hookEventName": "PreInvocation",
                 "conversationId": conv_id,
                 "transcriptPath": str(t),
                 "modelName": "gemini-4-neon-high",
-            }, env_extra={"AGENT_ROLE": "router"})
+            }, env_extra={"AGENT_ROLE": "router", "ANTIGRAVITY_CLI_HOME": str(cli_home)})
             self.assertEqual(warn2, {})
 
-            # Sharp context drop simulates /compact -> injects AFTER_COMPACT.
+            # Sharp context drop simulates /compact -> still fires even when resumed via plain `agy -c` (no AGENT_ROLE env).
             self._write_transcript(
                 d,
                 {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "<USER_REQUEST>Route</USER_REQUEST>"},
@@ -328,7 +342,7 @@ class AntigravityContextCapTests(unittest.TestCase):
                 "conversationId": conv_id,
                 "transcriptPath": str(t),
                 "modelName": "gemini-4-neon-high",
-            }, env_extra={"AGENT_ROLE": "router"})
+            }, env_extra={"ANTIGRAVITY_CLI_HOME": str(cli_home)})
             self.assertIn("just compacted", compact_out["injectSteps"][0]["systemMessage"]["systemMessage"])
 
 
