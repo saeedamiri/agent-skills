@@ -197,4 +197,4 @@ about 40 tool calls in a round as the cap.
 
 ## Licence
 
-MIT, copyright (c) 2026 Saeed Amiri; see [LICENSE](LICENSE). Use, change and share it freely; keep the copyright notice in copies.
+Apache License 2.0, copyright 2026 Saeed Amiri; see [LICENSE](LICENSE) and [NOTICE](NOTICE). Use, change and share it freely under those terms; keep the licence, copyright and `NOTICE` attributions in copies, and mark modified files.
