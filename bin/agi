@@ -1,0 +1,9 @@
+#!/bin/sh
+# Start an Antigravity (agy) cycle router session on the dynamically resolved workhorse model.
+here="$(cd "$(dirname "$0")/.." && pwd)"
+config_home="${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/config}"
+if [ ! -f "$config_home/agi.config.json" ] || [ ! -f "$config_home/agents/agi-router.md" ]; then
+    "$(command -v python3 || command -v python)" "$here/install.py" agy >/dev/null || exit $?
+fi
+python_bin="$(command -v python3 || command -v python)"
+exec "$python_bin" "$here/bin/agi_launcher.py" "$@"

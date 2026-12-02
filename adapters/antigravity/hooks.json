@@ -1,0 +1,24 @@
+{
+  "agent-skills-context-cap": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"{PYTHON}\" \"{HOOK}\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "\"{PYTHON}\" \"{HOOK}\"",
+        "timeout": 10
+      }
+    ]
+  }
+}
