@@ -338,6 +338,7 @@ def _scan_flags(args: list[str]) -> dict[str, Any]:
         "has_effort": False,
         "effort_value": None,
         "has_agent": False,
+        "agent_value": None,
         "has_mode": False,
         "is_resume": False,
         "is_print": False,
@@ -360,6 +361,7 @@ def _scan_flags(args: list[str]) -> dict[str, Any]:
             found["effort_value"] = eq_val if has_eq else (args[i + 1] if i + 1 < len(args) else None)
         elif key == "--agent":
             found["has_agent"] = True
+            found["agent_value"] = eq_val if has_eq else (args[i + 1] if i + 1 < len(args) else None)
         elif key == "--mode":
             found["has_mode"] = True
         elif not arg.startswith("-") and found["first_positional_index"] is None:
@@ -377,7 +379,7 @@ def build_router_command(
     catalog: list[dict[str, str]],
     config: dict[str, Any],
 ) -> tuple[list[str], dict[str, str], list[str]]:
-    """Build the argv, extra env vars, and stderr notes for an `agi` router launch."""
+    """Build the argv, extra env vars, and stderr notes for an `agi` launch."""
     notes: list[str] = []
     args = list(user_args)
 
@@ -394,7 +396,9 @@ def build_router_command(
         return [agy_bin, *args], {}, notes
 
     info = _scan_flags(args)
-    env = {"AGENT_ROLE": "router"}
+    agent_name = (info["agent_value"] or "").strip().lower()
+    non_router_agent = bool(info["has_agent"] and agent_name and agent_name != "agi-router")
+    env = {} if non_router_agent else {"AGENT_ROLE": "router"}
     cmd = [agy_bin]
 
     # Do not inject --agent on resume: switching agents in Antigravity forks the conversation.
@@ -408,7 +412,22 @@ def build_router_command(
 
     if not info["has_model"]:
         effort_override = info["effort_value"] or os.environ.get("AGI_EFFORT", "").strip() or None
-        resolved = resolve_role("workhorse", catalog, config, effort_override=effort_override)
+        if non_router_agent and "carbon" in agent_name:
+            workhorse = resolve_role("workhorse", catalog, config)
+            _, wf, _ = split_gemini_slug(workhorse["slug"] or "")
+            resolved = resolve_role(
+                "advisor",
+                catalog,
+                config,
+                effort_override=effort_override,
+                exclude_families={wf} if wf else set(),
+            )
+        elif non_router_agent and agent_name == "worker-light":
+            resolved = resolve_role("light", catalog, config, effort_override=effort_override)
+        else:
+            if non_router_agent and agent_name.startswith("advanced-research-") and not effort_override:
+                effort_override = "xhigh"
+            resolved = resolve_role("workhorse", catalog, config, effort_override=effort_override)
         slug = resolved["slug"]
         if resolved["note"]:
             notes.append(resolved["note"])

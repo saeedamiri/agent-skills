@@ -117,6 +117,24 @@ class AgiLauncherTests(unittest.TestCase):
         self.assertEqual(cmd_sub, ["agy", "plugin", "list"])
         self.assertEqual(env_sub, {})
 
+    def test_build_command_for_research_and_senior_research_agents(self):
+        cases = [
+            ("research-neon", "gemini-4-neon-high"),
+            ("advanced-research-neon", "gemini-4-neon-xhigh"),
+            ("research-carbon", "gemini-4-carbon-high"),
+            ("advanced-research-carbon", "gemini-4-carbon-high"),
+        ]
+        for agent, expected_model in cases:
+            with self.subTest(agent=agent):
+                cmd, env, notes = agi_launcher.build_router_command(
+                    "agy", ["--agent", agent], self.catalog, self.config
+                )
+                self.assertEqual(env, {})  # Research runs are not router sessions.
+                self.assertIn("--model", cmd)
+                self.assertEqual(cmd[cmd.index("--model") + 1], expected_model)
+                self.assertIn(agent, cmd)
+                self.assertEqual(notes, [])
+
     def test_build_advise_command_pins_carbon_advisor(self):
         called = []
         cmd, notes = agi_launcher.build_advise_command(

@@ -2,8 +2,10 @@
 
 Repo-agnostic rules for running coding agents as a **router -> coder ->
 independent verifier** cycle, plus the small tools that make the rules cheap to
-follow. A repository adds its own facts in its own role skills, which extend
-these.
+follow. Supports **Claude Code** (Claude models), **Codex** (GPT models), and
+**Google Antigravity (`agy`)** (Gemini models: Gemini 4 Neon, Gemini 4 Carbon,
+Gemini 4 Hydrogen, and dynamically resolved successors). A repository adds its
+own facts in its own role skills, which extend these.
 
 | Path | What it is |
 | --- | --- |
@@ -26,31 +28,35 @@ Markdown body), so any tool that reads skills can use them as they are.
 
 ## Worker tiers
 
-| Role | Tier | Claude Code | Codex | Antigravity (`agy`) |
+| Role | Tier | Claude Code | Codex | Antigravity (`agy` / Gemini) |
 | --- | --- | --- | --- | --- |
-| `coder-strong`, `verifier-strong` | strong | opus, high | gpt-6-astra, high | workhorse (`gemini-4-neon-high`, inherited) |
-| `coder-standard`, `verifier-standard` | standard | sonnet, high | gpt-6-sol, high | workhorse (`gemini-4-neon-high`, inherited) |
-| `worker-light` | light | haiku | gpt-6-luna, high | `flash` (`gemini-4-hydrogen-medium`) |
-| `advisor` | advisor | - | newest Astra, max | newest Carbon, highest effort (`agi advise`, `gemini-4-carbon-high`) |
+| `coder-strong`, `verifier-strong` | strong | opus, high | gpt-6-astra, high | Gemini 4 Neon (high, inherited workhorse) |
+| `coder-standard`, `verifier-standard` | standard | sonnet, high | gpt-6-sol, high | Gemini 4 Neon (high, inherited workhorse) |
+| `worker-light` | light | haiku | gpt-6-luna, high | `flash` / Gemini 4 Hydrogen (medium) |
+| `advisor` | advisor | - | newest Astra, max | newest Gemini 4 Carbon, highest effort (`agi advise`, `gemini-4-carbon-high`) |
 | `trial-sonnet` | trial | sonnet, high | - | - |
 | `research-fable`, `research-opus`, `research-sonnet` | research | fable / opus / sonnet, high | - | - |
 | `research-astra`, `research-sol` | research | - | gpt-6-astra / gpt-6.1-sol, high | - |
-| `research-neon`, `research-carbon` | research | - | - | Neon (high) / Carbon (`pro`) |
-| `advanced-research-fable`, `advanced-research-opus`, `advanced-research-sonnet` | advanced research | fable / opus / sonnet, max | - | - |
-| `advanced-research-astra`, `advanced-research-sol` | advanced research | - | gpt-6-astra / gpt-6.1-sol, high | - |
-| `advanced-research-neon`, `advanced-research-carbon` | advanced research | - | - | Neon (high / xhigh) / Carbon (`pro`) |
+| `research-neon`, `research-carbon` | research | - | - | Gemini 4 Neon (high) / Gemini 4 Carbon (`pro`) |
+| `advanced-research-fable`, `advanced-research-opus`, `advanced-research-sonnet` | senior research | fable / opus / sonnet, max | - | - |
+| `advanced-research-astra`, `advanced-research-sol` | senior research | - | gpt-6-astra / gpt-6.1-sol, high | - |
+| `advanced-research-neon`, `advanced-research-carbon` | senior research | - | - | Gemini 4 Neon (xhigh) / Gemini 4 Carbon (highest effort) |
 
 The router picks the tier per dispatch, standard first, and escalates to strong
 when a round fails for lack of depth. Full-lane verification is always strong.
 Change a model here, not in the skills.
 
-Trial and research agents are outside the package cycle: `trial-sonnet` takes a benchmark
-task as a test taker; the research agents work an open research question. Both have a 400k
-context cap (450k hard limit) and keep a notes file for a successor. The advanced research
-agents use max effort in Claude Code and high in Codex, with a 500k cap (550k hard
-limit), for questions a research run did not crack; they cost far more per run.
-These are policy caps, not extra model capacity. The selected model's actual
-context window and automatic compaction may be smaller.
+Trial, researcher, and senior researcher agents are outside the package cycle:
+`trial-sonnet` takes a benchmark task as a test taker; the regular research
+agents (`research-*`) work an open research question with a 400k soft / 450k
+hard cap (clamped to 380k / 430k on Gemini 4 Neon's 512K window) and keep a
+notes file for a successor. The senior research agents (`advanced-research-*`)
+use max effort in Claude Code, high in Codex, and xhigh on Gemini 4 Neon /
+highest available effort on Gemini 4 Carbon in Antigravity, with a 500k soft /
+550k hard cap on 1M-window models (clamped to 420k / 460k on Neon's 512K
+window), for questions a regular research run did not crack; they cost far more
+per run. These are policy caps, not extra model capacity. The selected model's
+actual context window and automatic compaction may be smaller.
 
 ## Install
 
@@ -162,7 +168,7 @@ its workers consult the newest available Astra model at max effort for a
 genuinely hard decision or a stalled plan. Bring the relevant findings and
 ask for direction in a fresh context.
 
-## Antigravity router: `agi`
+## Antigravity router: `agi` (Gemini models)
 
 Type `agi` instead of `agy` in PowerShell, Command Prompt, or a POSIX shell:
 
@@ -173,6 +179,10 @@ agi resume
 agi resume <conversation-id>
 agi models --refresh
 agi advise "Brief: findings, constraints, and the specific decision needed."
+agi --agent research-neon               # regular researcher on Gemini 4 Neon (high)
+agi --agent research-carbon             # regular researcher on Gemini 4 Carbon (high)
+agi --agent advanced-research-neon      # senior researcher on Gemini 4 Neon (xhigh)
+agi --agent advanced-research-carbon    # senior researcher on Gemini 4 Carbon (highest effort)
 ```
 
 `python install.py agy` (or `python install.py antigravity`) installs into
@@ -180,12 +190,21 @@ agi advise "Brief: findings, constraints, and the specific decision needed."
 
 - links `cycle-router`, `cycle-coder`, and `cycle-verifier` into
   `~/.gemini/config/skills/` (picked up by Antigravity CLI, App, and IDE);
-- installs `agi-router`, the package-cycle workers, research roles, and
-  `advisor` into `~/.gemini/config/agents/`;
+- installs `agi-router`, the coder, verifier, and light worker roles, regular
+  researcher roles (`research-neon`, `research-carbon`), senior researcher roles
+  (`advanced-research-neon`, `advanced-research-carbon`), and `advisor` into
+  `~/.gemini/config/agents/`;
 - merges `agent-skills-context-cap` (`PreToolUse` + `PreInvocation`) into
   `~/.gemini/config/hooks.json` with a backup beside it;
 - adds the cycle snippet to `~/.gemini/GEMINI.md`;
 - installs `~/.gemini/config/agi.config.json` and puts `bin/` on your PATH.
+
+`agi` launches in `--mode auto` by default so workspace edits and safe commands
+proceed without interrupting unattended runs (while keeping push, merge, and
+deployment authority governed by the router skill). Launching a researcher or
+senior researcher with `agi --agent <role>` selects that role's Gemini model
+automatically and omits `AGENT_ROLE=router` so it runs as a research session
+rather than a router.
 
 ### Dynamic model resolution
 
