@@ -1,0 +1,22 @@
+{
+  "cache_ttl_hours": 24,
+  "mode": "auto",
+  "workhorse": {
+    "families": ["neon"],
+    "effort_preference": ["high", "medium", "xhigh", "low"],
+    "fallback_to_top_gemini": true,
+    "fallback": "gemini-4-neon-high"
+  },
+  "advisor": {
+    "families": ["carbon"],
+    "effort_preference": ["max", "xhigh", "high", "medium"],
+    "fallback_to_top_gemini": true,
+    "fallback": "gemini-4-carbon-high"
+  },
+  "light": {
+    "families": ["hydrogen", "flash"],
+    "effort_preference": ["medium", "high", "low"],
+    "fallback_to_top_gemini": false,
+    "fallback": "gemini-4-hydrogen-medium"
+  }
+}

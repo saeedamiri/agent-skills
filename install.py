@@ -2,8 +2,8 @@
 
     python install.py                       # detect the OS and the installed tools, install everything
     python install.py check                 # what is installed where
-    python install.py claude | codex        # one tool only
-    python install.py router                # only put bin/ on your PATH so `router` works
+    python install.py claude | codex | agy  # one tool only (antigravity is an alias for agy)
+    python install.py router                # only put bin/ on your PATH so `router`, `gpt` and `agi` work
     python install.py skills-dir <DIR>      # any other tool that reads <DIR>/<name>/SKILL.md
 
 Works on Windows, macOS and Linux (any distribution; what matters is the shell,
@@ -56,7 +56,9 @@ def fill(text: str) -> str:
             .replace("{ROUTER_REFERENCE}", (ROOT / "cycle-router" / "reference.md").as_posix())
             .replace("{GPT_ROUTING}", (ROOT / "cycle-router" / "gpt-routing.md").as_posix())
             .replace("{GPT_ADVISOR}", (ROOT / "cycle-router" / "gpt-advisor.md").as_posix())
-            .replace("{GPT_AGENT_ROOT}", (ROOT / "adapters" / "codex" / "gpt-agents").as_posix()))
+            .replace("{GPT_AGENT_ROOT}", (ROOT / "adapters" / "codex" / "gpt-agents").as_posix())
+            .replace("{AGY_ROUTING}", (ROOT / "cycle-router" / "agy-routing.md").as_posix())
+            .replace("{AGY_ADVISOR}", (ROOT / "cycle-router" / "agy-advisor.md").as_posix()))
 
 
 def link_dir(src: Path, dst: Path) -> None:
@@ -300,6 +302,67 @@ def codex() -> None:
     print("  TODO once: start gpt, run /hooks and trust the context-cap hooks (again after editing them)")
 
 
+def merge_agy_hooks(target: Path, template: Path) -> None:
+    """Merge named hook entries into Antigravity's hooks.json without touching other hooks."""
+    wanted = json.loads(fill(template.read_text(encoding="utf-8")))
+    if target.exists():
+        text = target.read_text(encoding="utf-8")
+        try:
+            data = json.loads(text or "{}")
+        except ValueError:
+            print(f"  SKIP {target} is not valid JSON; add the hooks from {template} by hand")
+            return
+        if not isinstance(data, dict):
+            print(f"  SKIP {target} is not a JSON object; add the hooks from {template} by hand")
+            return
+    else:
+        data = {}
+    changed = False
+    for hook_name, spec in wanted.items():
+        existing = data.get(hook_name)
+        if isinstance(existing, dict) and HOOK in json.dumps(existing):
+            continue
+        data[hook_name] = spec
+        changed = True
+    if not changed:
+        print(f"  ok   {target} (hooks registered)")
+        return
+    if target.exists():
+        shutil.copyfile(target, target.with_name(target.name + ".bak-agent-skills"))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"  merged hook into {target}" + (" (backup beside it)" if target.with_name(target.name + ".bak-agent-skills").exists() else ""))
+
+
+def agy_config_dir() -> Path:
+    return Path(os.environ.get("ANTIGRAVITY_CONFIG_DIR", HOME / ".gemini" / "config"))
+
+
+def agy() -> None:
+    base = agy_config_dir()
+    print("Antigravity (agy)")
+    for name in SKILLS:
+        link_dir(ROOT / name, base / "skills" / name)
+    agents_src = ROOT / "adapters" / "antigravity" / "agents"
+    for f in sorted(agents_src.glob("*.md")):
+        dst = base / "agents" / f.name
+        if f.name == "agi-router.md":
+            rendered = fill(f.read_text(encoding="utf-8"))
+            if dst.exists():
+                ok = dst.read_text(encoding="utf-8").replace("\r\n", "\n") == rendered.replace("\r\n", "\n")
+                print(f"  {'ok  ' if ok else 'DIFF'} {dst}" + ("" if ok else "  (differs from the repo; left alone)"))
+            else:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text(rendered, encoding="utf-8")
+                print(f"  wrote {dst}")
+        else:
+            copy_new(f, dst)
+    copy_new(ROOT / "adapters" / "antigravity" / "agi.config.json", base / "agi.config.json")
+    merge_agy_hooks(base / "hooks.json", ROOT / "adapters" / "antigravity" / "hooks.json")
+    add_snippet(base.parent / "GEMINI.md")
+    router_path()
+
+
 def router_path() -> None:
     print(f"router commands ({OS})")
     if OS == "windows":
@@ -317,9 +380,9 @@ def router_path() -> None:
             winreg.SetValueEx(key, "Path", 0, kind, ";".join(parts + [str(BIN)]))
         # tell running programs the environment changed
         ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, "Environment", 2, 5000, ctypes.byref(ctypes.c_ulong()))
-        print(f"  added {BIN} to your user PATH; open a new terminal, then type `router` or `gpt`")
+        print(f"  added {BIN} to your user PATH; open a new terminal, then type `router`, `gpt` or `agi`")
         return
-    for name in ("router", "gpt"):
+    for name in ("router", "gpt", "agi"):
         script = BIN / name
         script.chmod(script.stat().st_mode | 0o111)
     shell = Path(os.environ.get("SHELL", "")).name
@@ -339,7 +402,7 @@ def router_path() -> None:
         rc.parent.mkdir(parents=True, exist_ok=True)
         rc.write_text(text + ("\n" if text and not text.endswith("\n") else "") + f"{PATH_MARK}\n{line}\n", encoding="utf-8")
         print(f"  added {BIN} to PATH in {rc}")
-    print("  open a new terminal, then type `router` or `gpt`")
+    print("  open a new terminal, then type `router`, `gpt` or `agi`")
 
 
 def skills_dir(target: str) -> None:
@@ -354,6 +417,8 @@ def detected() -> list[str]:
         found.append("claude")
     if shutil.which("codex") or Path(os.environ.get("CODEX_HOME", HOME / ".codex")).exists():
         found.append("codex")
+    if shutil.which("agy") or (HOME / ".gemini" / "antigravity-cli").exists() or agy_config_dir().exists():
+        found.append("agy")
     return found
 
 
@@ -361,28 +426,41 @@ def install_all() -> None:
     tools = detected()
     print(f"OS: {OS}; Python: {PYTHON}; tools found: {', '.join(tools) or 'none'}\n")
     if not tools:
-        print("Neither Claude Code nor Codex found. For another tool: python install.py skills-dir <its skills folder>")
+        print("Neither Claude Code, Codex nor Antigravity (agy) found. For another tool: python install.py skills-dir <its skills folder>")
         return
     if "claude" in tools:
         claude()
         router_path()
     if "codex" in tools:
         codex()
+    if "agy" in tools:
+        agy()
 
 
 def check() -> None:
     print(f"OS: {OS}; tools found: {', '.join(detected()) or 'none'}")
+    agy_base = agy_config_dir()
     rows = [(HOME / ".claude" / "skills" / n, ROOT / n) for n in SKILLS]
     rows += [(HOME / ".agents" / "skills" / n, ROOT / n) for n in SKILLS]
+    rows += [(agy_base / "skills" / n, ROOT / n) for n in SKILLS]
     for dst, src in rows:
         print(f"  {'linked ' if same(src, dst) else ('other  ' if dst.exists() else 'missing')} {dst}")
-    for f in (HOME / ".claude" / "settings.json", Path(os.environ.get("CODEX_HOME", HOME / ".codex")) / "hooks.json"):
+    for f in (
+        HOME / ".claude" / "settings.json",
+        Path(os.environ.get("CODEX_HOME", HOME / ".codex")) / "hooks.json",
+        agy_base / "hooks.json",
+    ):
         print(f"  {'hook   ' if f.exists() and HOOK in f.read_text(encoding='utf-8') else 'no hook'} {f}")
     base = Path(os.environ.get("CODEX_HOME", HOME / ".codex"))
     profile = base / "gpt.config.toml"
     print(f"  {'profile' if profile.exists() else 'missing'} {profile}")
     for src in sorted((ROOT / "adapters" / "codex" / "agents").glob("*.toml")):
         target = base / "agents" / src.name
+        print(f"  {'role   ' if target.exists() else 'missing'} {target}")
+    agi_cfg = agy_base / "agi.config.json"
+    print(f"  {'config ' if agi_cfg.exists() else 'missing'} {agi_cfg}")
+    for src in sorted((ROOT / "adapters" / "antigravity" / "agents").glob("*.md")):
+        target = agy_base / "agents" / src.name
         print(f"  {'role   ' if target.exists() else 'missing'} {target}")
     on_path = any(same(Path(p), BIN) for p in os.environ.get("PATH", "").split(os.pathsep) if p)
     print(f"  {'on PATH' if on_path else 'not on PATH (yet; new terminals pick it up)'} {BIN}")
@@ -394,8 +472,16 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "all"
     if cmd == "skills-dir" and len(sys.argv) > 2:
         skills_dir(sys.argv[2])
-    elif cmd in ("all", "claude", "codex", "check", "router"):
-        {"all": install_all, "claude": claude, "codex": codex, "check": check, "router": router_path}[cmd]()
+    elif cmd in ("all", "claude", "codex", "agy", "antigravity", "check", "router"):
+        {
+            "all": install_all,
+            "claude": claude,
+            "codex": codex,
+            "agy": agy,
+            "antigravity": agy,
+            "check": check,
+            "router": router_path,
+        }[cmd]()
     else:
         print(__doc__)
         sys.exit(2)

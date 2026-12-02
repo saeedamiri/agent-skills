@@ -2,8 +2,10 @@
 
 Repo-agnostic rules for running coding agents as a **router -> coder ->
 independent verifier** cycle, plus the small tools that make the rules cheap to
-follow. A repository adds its own facts in its own role skills, which extend
-these.
+follow. Supports **Claude Code** (Claude models), **Codex** (GPT models), and
+**Google Antigravity (`agy`)** (Gemini models: Gemini 4 Neon, Gemini 4 Carbon,
+Gemini 4 Hydrogen, and dynamically resolved successors). A repository adds its
+own facts in its own role skills, which extend these.
 
 | Path | What it is |
 | --- | --- |
@@ -14,38 +16,47 @@ these.
 | `hooks/context_cap.py` | Context-cap hook: a note at a worker's cap, and at 1.2 x the cap every tool is refused except git inspection and commits. Main sessions are never blocked. |
 | `adapters/claude-code/` | Worker roles as agent types (model + effort per tier) and the settings to register the hook. |
 | `adapters/codex/` | Worker roles as agent TOML files and `hooks.json`. |
+| `adapters/antigravity/` | Antigravity (`agy`) custom agents (`agi-router`, workers, research, `advisor`), `hooks.json`, and `agi.config.json`. |
 | `adapters/instructions.snippet.md` | The lines to add to a harness's global instructions file. |
 | `install.py` | Links the skills and installs the adapters, with scoped backed-up profile upgrades. |
 | `bin/router`, `router.cmd`, `router.ps1` | The `router` command: a router session with its own compaction point and notes. |
 | `bin/gpt`, `gpt.cmd`, `gpt.ps1` | The `gpt` command: a Codex router with automatic approval review, router instructions and context hooks. |
+| `bin/agi`, `agi.cmd`, `agi.ps1` | The `agi` command: an Antigravity (`agy`) router with dynamic model resolution, Carbon Advisor helper, and context hooks. |
 
 Skills use the open `SKILL.md` format (`name` and `description` frontmatter,
 Markdown body), so any tool that reads skills can use them as they are.
 
 ## Worker tiers
 
-| Role | Tier | Claude Code | Codex |
-| --- | --- | --- | --- |
-| `coder-strong`, `verifier-strong` | strong | opus, high | gpt-6-astra, high |
-| `coder-standard`, `verifier-standard` | standard | sonnet, high | gpt-6-sol, high |
-| `worker-light` | light | haiku | gpt-6-luna, high |
-| `trial-sonnet` | trial | sonnet, high | - |
-| `research-fable`, `research-opus`, `research-sonnet` | research | fable / opus / sonnet, high | - |
-| `research-astra`, `research-sol` | research | - | gpt-6-astra / gpt-6.1-sol, high |
-| `advanced-research-fable`, `advanced-research-opus`, `advanced-research-sonnet` | advanced research | fable / opus / sonnet, max | - |
-| `advanced-research-astra`, `advanced-research-sol` | advanced research | - | gpt-6-astra / gpt-6.1-sol, high |
+| Role | Tier | Claude Code | Codex | Antigravity (`agy` / Gemini) |
+| --- | --- | --- | --- | --- |
+| `coder-strong`, `verifier-strong` | strong | opus, high | gpt-6-astra, high | Gemini 4 Neon (high, inherited workhorse) |
+| `coder-standard`, `verifier-standard` | standard | sonnet, high | gpt-6-sol, high | Gemini 4 Neon (high, inherited workhorse) |
+| `worker-light` | light | haiku | gpt-6-luna, high | `flash` / Gemini 4 Hydrogen (medium) |
+| `advisor` | advisor | - | newest Astra, max | newest Gemini 4 Carbon, highest effort (`agi advise`, `gemini-4-carbon-high`) |
+| `trial-sonnet` | trial | sonnet, high | - | - |
+| `research-fable`, `research-opus`, `research-sonnet` | research | fable / opus / sonnet, high | - | - |
+| `research-astra`, `research-sol` | research | - | gpt-6-astra / gpt-6.1-sol, high | - |
+| `research-neon`, `research-carbon` | research | - | - | Gemini 4 Neon (high) / Gemini 4 Carbon (`pro`) |
+| `advanced-research-fable`, `advanced-research-opus`, `advanced-research-sonnet` | senior research | fable / opus / sonnet, max | - | - |
+| `advanced-research-astra`, `advanced-research-sol` | senior research | - | gpt-6-astra / gpt-6.1-sol, high | - |
+| `advanced-research-neon`, `advanced-research-carbon` | senior research | - | - | Gemini 4 Neon (xhigh) / Gemini 4 Carbon (highest effort) |
 
 The router picks the tier per dispatch, standard first, and escalates to strong
 when a round fails for lack of depth. Full-lane verification is always strong.
 Change a model here, not in the skills.
 
-Trial and research agents are outside the package cycle: `trial-sonnet` takes a benchmark
-task as a test taker; the research agents work an open research question. Both have a 400k
-context cap (450k hard limit) and keep a notes file for a successor. The advanced research
-agents use max effort in Claude Code and high in Codex, with a 500k cap (550k hard
-limit), for questions a research run did not crack; they cost far more per run.
-These are policy caps, not extra model capacity. The selected model's actual
-context window and automatic compaction may be smaller.
+Trial, researcher, and senior researcher agents are outside the package cycle:
+`trial-sonnet` takes a benchmark task as a test taker; the regular research
+agents (`research-*`) work an open research question with a 400k soft / 450k
+hard cap (clamped to 380k / 430k on Gemini 4 Neon's 512K window) and keep a
+notes file for a successor. The senior research agents (`advanced-research-*`)
+use max effort in Claude Code, high in Codex, and xhigh on Gemini 4 Neon /
+highest available effort on Gemini 4 Carbon in Antigravity, with a 500k soft /
+550k hard cap on 1M-window models (clamped to 420k / 460k on Neon's 512K
+window), for questions a regular research run did not crack; they cost far more
+per run. These are policy caps, not extra model capacity. The selected model's
+actual context window and automatic compaction may be smaller.
 
 ## Install
 
@@ -56,17 +67,17 @@ git clone https://github.com/saeedamiri/agent-skills ~/agent-skills
 python ~/agent-skills/install.py        # python3 where python is not Python 3
 ```
 
-The installer detects the OS and which of Claude Code and Codex are installed,
+The installer detects the OS and which of Claude Code, Codex and Antigravity (`agy`) are installed,
 then for each one links the skills, installs the worker roles, merges the
 context-cap hook into its settings (with a backup beside the file), adds the
 cycle instructions to its global instructions file, and puts `bin/` on your
-PATH so `router` and `gpt` work in a new terminal (Windows: user PATH; macOS and Linux:
+PATH so `router`, `gpt` and `agi` work in a new terminal (Windows: user PATH; macOS and Linux:
 your bash, zsh or fish profile). Running it again changes nothing.
 
 ```bash
-python install.py check             # what is installed where
-python install.py claude | codex    # one tool only
-python install.py skills-dir <DIR>  # any other tool that reads <DIR>/<name>/SKILL.md
+python install.py check                  # what is installed where
+python install.py claude | codex | agy   # one tool only (`antigravity` aliases `agy`)
+python install.py skills-dir <DIR>       # any other tool that reads <DIR>/<name>/SKILL.md
 ```
 
 Skills are linked (a directory junction on Windows, a symlink elsewhere), so an
@@ -157,6 +168,97 @@ its workers consult the newest available Astra model at max effort for a
 genuinely hard decision or a stalled plan. Bring the relevant findings and
 ask for direction in a fresh context.
 
+## Antigravity router: `agi` (Gemini models)
+
+Type `agi` instead of `agy` in PowerShell, Command Prompt, or a POSIX shell:
+
+```powershell
+agi
+agi "Route the next dispatchable package in this repository."
+agi resume
+agi resume <conversation-id>
+agi models --refresh
+agi advise "Brief: findings, constraints, and the specific decision needed."
+agi --agent research-neon               # regular researcher on Gemini 4 Neon (high)
+agi --agent research-carbon             # regular researcher on Gemini 4 Carbon (high)
+agi --agent advanced-research-neon      # senior researcher on Gemini 4 Neon (xhigh)
+agi --agent advanced-research-carbon    # senior researcher on Gemini 4 Carbon (highest effort)
+```
+
+`python install.py agy` (or `python install.py antigravity`) installs into
+`~/.gemini/config/`:
+
+- links `cycle-router`, `cycle-coder`, and `cycle-verifier` into
+  `~/.gemini/config/skills/` (picked up by Antigravity CLI, App, and IDE);
+- installs `agi-router`, the coder, verifier, and light worker roles, regular
+  researcher roles (`research-neon`, `research-carbon`), senior researcher roles
+  (`advanced-research-neon`, `advanced-research-carbon`), and `advisor` into
+  `~/.gemini/config/agents/`;
+- merges `agent-skills-context-cap` (`PreToolUse` + `PreInvocation`) into
+  `~/.gemini/config/hooks.json` with a backup beside it;
+- adds the cycle snippet to `~/.gemini/GEMINI.md`;
+- installs `~/.gemini/config/agi.config.json` and puts `bin/` on your PATH.
+
+`agi` launches in `--mode auto` by default so workspace edits and safe commands
+proceed without interrupting unattended runs (while keeping push, merge, and
+deployment authority governed by the router skill). Launching a researcher or
+senior researcher with `agi --agent <role>` selects that role's Gemini model
+automatically and omits `AGENT_ROLE=router` so it runs as a research session
+rather than a router.
+
+### Dynamic model resolution
+
+Because Google releases new frontier models under new names (e.g. Argon ->
+Carbon -> Hydrogen -> Neon), `agi` does not hardcode version numbers in skills.
+Instead, `bin/agi_launcher.py` queries `agy models` (cached for 24h in
+`~/.gemini/antigravity-cli/agi-models-cache.json`; refresh anytime with
+`agi models --refresh`) and resolves roles from
+`~/.gemini/config/agi.config.json`:
+
+- **Workhorse (router + inherited workers):** newest `neon` at `high` effort
+  (`gemini-4-neon-high` today). If Neon is later retired or replaced under a
+  new name, `agi` automatically falls back to the top standalone Gemini model
+  at `high` effort and prints a note to stderr.
+- **Advisor (`agi advise`):** newest `carbon` at its highest available effort
+  (`max` > `xhigh` > `high`, resolving to `gemini-4-carbon-high` today), run in
+  a fresh headless `agy -p --agent advisor` context.
+- **Light tier:** `worker-light` uses Antigravity's `flash` subagent tier (and
+  `hydrogen` / `flash` in `agi.config.json`).
+
+Override per session with `agi --model <slug>`, `agi --effort <level>`, or env
+vars (`AGI_MODEL`, `AGI_EFFORT`, `AGI_ADVISOR_MODEL`, `AGI_LIGHT_MODEL`).
+
+### Antigravity context windows and policy caps
+
+Gemini 4 Neon runs with up to a **512K-token** context window in Antigravity
+sessions, while Gemini 4 Carbon and Hydrogen have **1M (1,048,576)** native
+windows. Always-on rules share a 20k-token budget (24 KB per rule file).
+
+`hooks/context_cap.py` reads the latest `PLANNER_RESPONSE` entry
+(`input_tokens + cache_read_tokens`) from `transcript.jsonl`, detects the
+active model, and enforces these policy caps (clamping research caps safely
+below Neon's 512K ceiling):
+
+| Role | Warning | Hard stop |
+| --- | ---: | ---: |
+| Router (`agi`, main session) | 185k | never blocked (commit state + `/compact`) |
+| `coder-*` | 250k | 300k |
+| `verifier-*` | 200k | 240k |
+| `worker-*` | 100k | 120k |
+| `research-*` | 380k (Neon 512K) / 400k (1M) | 430k (Neon) / 450k (1M) |
+| `advanced-research-*` | 420k (Neon 512K) / 500k (1M) | 460k (Neon) / 550k (1M) |
+| Other subagents | 200k | 240k |
+
+Antigravity CLI does not expose a configurable automatic compaction threshold
+flag. When an `agi` router session passes 185k, `PreInvocation` injects a
+reminder to commit the one-page state file and run `/compact` (or start a fresh
+`agi` session). After a compaction drop in `transcript.jsonl`, the hook injects
+the post-compaction reconcile reminder automatically.
+
+See the [Antigravity router worker selection reference](cycle-router/agy-routing.md)
+and the [Antigravity Advisor protocol](cycle-router/agy-advisor.md) for full
+dispatch rules.
+
 ## Router sessions compact on their own (Claude Code)
 
 Type `router` instead of `claude` when you start or resume a router; arguments
@@ -178,18 +280,21 @@ the early compaction, without the notes.
 
 ## What each harness gets
 
-| | Claude Code | Codex | Any other tool |
-| --- | --- | --- | --- |
-| Role skills | yes | yes | yes, if it reads `SKILL.md`; otherwise paste the role's `SKILL.md` into its instructions |
-| Model per worker tier | agent types | agent roles | a fresh process per worker with the tier's model flag |
-| Context cap, soft note | hook | hook | the checkpoint rule in the coder and verifier skills |
-| Context cap, hard stop | hook | hook | none; bound the work by package size and one round per fresh worker |
-| Heavy-command lock | `heavy_slot.py` | `heavy_slot.py` | `heavy_slot.py` |
+| | Claude Code | Codex | Antigravity (`agy`) | Any other tool |
+| --- | --- | --- | --- | --- |
+| Role skills | yes | yes | yes (`~/.gemini/config/skills/`) | yes, if it reads `SKILL.md`; otherwise paste the role's `SKILL.md` into its instructions |
+| Model per worker tier | agent types | agent roles | custom agents (`inherit`/`flash`/`pro`) + `agi` / `agi advise` dynamic slugs | a fresh process per worker with the tier's model flag |
+| Context cap, soft note | hook | hook | hook (`PreInvocation` systemMessage) | the checkpoint rule in the coder and verifier skills |
+| Context cap, hard stop | hook | hook | hook (`PreToolUse` deny, model-aware) | none; bound the work by package size and one round per fresh worker |
+| Heavy-command lock | `heavy_slot.py` | `heavy_slot.py` | `heavy_slot.py` | `heavy_slot.py` |
 
 How the hook finds its numbers: in Claude Code it reads the calling subagent's
 own transcript; in Codex it reads the thread's session file, whose first line
 says whether the thread is a spawned subagent and its role, and whose
-`token_count` events give the context size. If it cannot tell, it does nothing.
+`token_count` events give the context size; in Antigravity it reads
+`transcript.jsonl`'s latest `PLANNER_RESPONSE` (`input_tokens + cache_read_tokens`)
+and identifies subagent roles from the hook metadata or `[role:<name>]` brief
+header. If it cannot tell, it does nothing.
 
 Without a hook, a worker cannot see its own context size, so the coder and
 verifier skills give it a proxy: commit after every coherent step, and treat
