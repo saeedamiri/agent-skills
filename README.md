@@ -1,6 +1,6 @@
-# Anvil (`agent-skills`)
+# Triad (`agent-skills`)
 
-**Anvil** is a repo-agnostic **router -> coder -> independent verifier** cycle
+**Triad** is a repo-agnostic **router -> coder -> independent verifier** cycle
 for coding agents, plus the small tools that make its rules cheap to follow.
 Supports **Claude Code** (Claude models), **Codex** (GPT models), and
 **Google Antigravity (`agy`)** (Gemini models: Gemini 4 Neon, Gemini 4 Carbon,
@@ -327,11 +327,11 @@ If you copy, fork, bundle, or adapt these skills, hooks, or launchers, Apache
 License 2.0 requires keeping [LICENSE](LICENSE), copyright notices, and
 [NOTICE](NOTICE) intact and marking modified files.
 
-If you reference the **Anvil** router -> coder -> verifier cycle in
+If you reference the **Triad** router -> coder -> verifier cycle in
 documentation, blog posts, papers, or projects, use GitHub's **Cite this
 repository** button (backed by [CITATION.cff](CITATION.cff)) or credit:
 
-> Uses the **Anvil** router-coder-verifier cycle ([agent-skills](https://github.com/saeedamiri/agent-skills)) by Saeed Amiri (Apache-2.0).
+> Uses the **Triad** router-coder-verifier cycle ([agent-skills](https://github.com/saeedamiri/agent-skills)) by Saeed Amiri (Apache-2.0).
 
 ## Licence
 
