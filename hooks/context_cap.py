@@ -229,19 +229,21 @@ def handle_antigravity(data: dict) -> int:
     cap, hard = agy_limits_for(kind, base_cap, model_name)
 
     if event == "PreToolUse":
+        # Antigravity PreToolUse requires a `decision` field; "allow" delegates to the next hook or default policy.
+        allow = json.dumps({"decision": "allow"})
         if not who[0] or tokens is None:
-            print("{}")
+            print(allow)
             return 0
         k = tokens // 1000
         if k < hard:
-            print("{}")
+            print(allow)
             return 0
         tool_call = data.get("toolCall") if isinstance(data.get("toolCall"), dict) else {}
         tool_name = tool_call.get("name")
         args = tool_call.get("args") if isinstance(tool_call.get("args"), dict) else {}
         cmd_text = args.get("CommandLine") or args.get("command") or ""
         if tool_name == "run_command" and isinstance(cmd_text, str) and git_only(cmd_text):
-            print("{}")
+            print(allow)
             return 0
         print(json.dumps({
             "decision": "deny",
@@ -470,7 +472,10 @@ def main() -> int:
                                                  "additionalContext": MESSAGES[kind].format(k=k, cap=cap)}}))
     except Exception:  # a hook must never break the tool call
         if isinstance(data, dict) and "hookEventName" in data:
-            print("{}")
+            if data.get("hookEventName") == "PreToolUse":
+                print(json.dumps({"decision": "allow"}))
+            else:
+                print("{}")
         return 0
     return 0
 

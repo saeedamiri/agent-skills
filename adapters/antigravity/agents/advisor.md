@@ -5,6 +5,11 @@ mainAgent: true
 subagent: true
 model: pro
 commandExecutionPolicy: sandbox
+tools:
+  - read_file
+  - run_command
+  - search_web
+  - send_message
 ---
 
 Give a useful second opinion on the caller's findings. Look for a missed point,

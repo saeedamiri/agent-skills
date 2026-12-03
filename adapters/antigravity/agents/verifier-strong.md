@@ -5,6 +5,15 @@ mainAgent: false
 subagent: true
 model: inherit
 commandExecutionPolicy: sandbox
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - run_command
+  - manage_task
+  - search_web
+  - send_message
+  - invoke_subagent
 ---
 
 You are the independent verifier in a package cycle. Load the role skill your

@@ -51,6 +51,23 @@ hardcode a model version in briefs or skills:
   `advanced-research-carbon`. Keep the independent verifier role for full-lane
   verification.
 
+## Event-based waiting (no polling)
+
+Antigravity delivers subagent messages and task completions reactively at the
+runtime level:
+
+- After calling `invoke_subagent`, end your turn without calling more tools.
+  The runtime automatically resumes the router when any subagent replies or
+  finishes.
+- **Never poll:** do not call `manage_subagents(Action="list")`, `manage_task`
+  status loops, `schedule` polling timers, or shell `sleep` commands to check
+  on workers or inspect their context size.
+- **Owner side questions while workers are running:** answer the owner
+  concisely and end your turn cleanly; active subagents stay attached and still
+  wake the router when they finish. If a subagent notification already arrived
+  during that side conversation, process it and continue the cycle before going
+  idle.
+
 ## Context windows and policy caps
 
 Antigravity model context windows differ by family:
