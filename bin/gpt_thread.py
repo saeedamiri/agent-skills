@@ -15,11 +15,30 @@ import sys
 import threading
 import time
 import uuid
+from collections.abc import Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
 COMPACT_LIMIT = "model_auto_compact_token_limit"
 WAKE_ON_AGENT_MESSAGES = "wake_on_agent_messages"
+NATIVE_WORKERS = "multi_agent_v2"
+ROUTER_WAKE_FEATURES = {WAKE_ON_AGENT_MESSAGES, NATIVE_WORKERS}
+WORKER_WAIT_FALLBACK = """Use a native worker event wait while a goal is active or automatic
+handoff wake is unavailable. Use the longest supported wait, up to one hour
+(3600000 milliseconds), and rearm only as needed while a known handoff remains
+pending. A timeout alone is not progress. Do not poll worker status, list
+workers, inspect their worktrees, or use sleep or shell loops to wait. Answer
+user follow-ups from current state, then continue available work or return to
+the appropriate wait. Record and honor explicit pauses, stops, and cancellations
+even if a later handoff wakes the router."""
+PASSIVE_WORKER_WAIT = """Automatic worker handoff wake is enabled for this attached router.
+When all useful authorized work is waiting for worker handoffs, end the turn
+and let the runtime listen for a handoff or user input. Do this after dispatch
+and after answering a status follow-up. Outside an active goal, do not call
+wait_agent or schedule periodic checks. On a handoff, reconcile from git and
+follow the normal handoff and authority rules."""
+UNCONFIRMED_WORKER_WAKE = """Automatic worker handoff wake is unavailable or unconfirmed
+for this launch. Keep the turn open with a native worker event wait."""
 VALUE_OPTIONS = {
     "-a", "--ask-for-approval", "--add-dir", "-C", "--cd", "-c", "--config", "--enable",
     "--disable", "-i", "--image", "--local-provider", "-m", "--model", "-p", "--profile",
@@ -205,26 +224,89 @@ def server_connection(codex: str):
         connection.close()
 
 
-def supports_router_wake(codex: str) -> bool:
-    try:
-        result = subprocess.run(
-            [codex, "features", "list"], stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
-            timeout=5, check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return result.returncode == 0 and any(
-        line.startswith(f"{WAKE_ON_AGENT_MESSAGES} ") for line in result.stdout.splitlines()
-    )
+def router_wake_supported(connection: ServerConnection) -> bool:
+    pending = ROUTER_WAKE_FEATURES.copy()
+    params = {"limit": 256}
+    while pending:
+        response = connection.request(8, "experimentalFeature/list", params)
+        pending.difference_update(feature["name"] for feature in response["data"]
+                                  if feature["stage"] != "removed")
+        if not pending or not response.get("nextCursor"):
+            break
+        params["cursor"] = response["nextCursor"]
+    return not pending
+
+
+def merge_feature_setting(previous, override):
+    if isinstance(previous, dict) and isinstance(override, bool):
+        return {**previous, "enabled": override}
+    if not isinstance(override, dict):
+        return override
+    if isinstance(previous, bool):
+        previous = {"enabled": previous}
+    return {**(previous if isinstance(previous, dict) else {}), **override}
+
+
+def feature_enabled(setting):
+    return setting.get("enabled") if isinstance(setting, dict) else setting
+
+
+def router_feature_options(arguments: Sequence[tuple[int, str | None, str | None]]) -> dict:
+    overrides = {}
+    for _, option, value in arguments:
+        if option in {"--enable", "--disable"} and value in ROUTER_WAKE_FEATURES:
+            settings = {value: option == "--enable"}
+        elif option in {"-c", "--config"} and value:
+            try:
+                settings = tomllib.loads(value).get("features", {})
+            except tomllib.TOMLDecodeError:
+                continue
+        else:
+            continue
+        if isinstance(settings, dict):
+            for name in ROUTER_WAKE_FEATURES & settings.keys():
+                overrides[name] = merge_feature_setting(overrides.get(name), settings[name])
+    return overrides
 
 
 # REVIEW [P1]: In legacy worker mode, a completion after a status reply still
 # requires another user message. See test_router_wake.RouterWakeTests.
-def with_router_defaults(codex: str, profile: dict) -> dict:
-    features = profile.get("features", {})
-    if isinstance(features, dict) and WAKE_ON_AGENT_MESSAGES not in features and supports_router_wake(codex):
-        return dict(profile, features={**features, WAKE_ON_AGENT_MESSAGES: True})
+def with_router_defaults(
+    connection: ServerConnection, profile: dict, cwd: Path, *,
+    attached: bool, arguments: Sequence[tuple[int, str | None, str | None]] = (),
+) -> dict:
+    configured = profile.get("features", {})
+    features = configured.copy() if isinstance(configured, dict) else None
+    wake = False
+    if features is not None:
+        overrides = router_feature_options(arguments)
+        for name, setting in overrides.items():
+            features[name] = merge_feature_setting(features.get(name), setting)
+        try:
+            supported = router_wake_supported(connection)
+            base = {}
+            if supported:
+                base = connection.request(9, "config/read", {"cwd": str(cwd)})["config"].get("features") or {}
+        except (RuntimeError, TimeoutError):
+            supported = False
+            base = {}
+        if supported:
+            settings = {name: merge_feature_setting(base.get(name), features[name])
+                        if name in features else base.get(name) for name in ROUTER_WAKE_FEATURES}
+            enabled = [feature_enabled(setting) for setting in settings.values()]
+            if all(value is None or value is True for value in enabled):
+                for name, setting in settings.items():
+                    features[name] = (
+                        merge_feature_setting(setting, {"enabled": True})
+                        if name == NATIVE_WORKERS or isinstance(setting, dict) else True
+                    )
+                wake = attached
+    instructions = PASSIVE_WORKER_WAIT if wake else UNCONFIRMED_WORKER_WAKE
+    profile = dict(profile, developer_instructions=(
+        f'{profile["developer_instructions"].rstrip()}\n\n{instructions}\n\n{WORKER_WAIT_FALLBACK}'
+    ))
+    if features is not None and features != configured:
+        profile["features"] = features
     return profile
 
 
@@ -272,8 +354,8 @@ def scan_arguments(arguments: list[str], start: int = 0):
             options = False
         elif options and argument.startswith("-") and argument != "-":
             key, equals, value = argument.partition("=")
-            if not equals and key[:2] in VALUE_OPTIONS and not key.startswith("--") and len(key) > 2:
-                key, value = key[:2], key[2:]
+            if key[:2] in VALUE_OPTIONS and not key.startswith("--") and len(key) > 2:
+                key, value = key[:2], argument[2:]
             elif not equals and key in VALUE_OPTIONS and index + 1 < len(arguments):
                 yield index, key, arguments[index + 1]
                 index += 2
@@ -403,9 +485,6 @@ def launch_existing_router(codex: str, profile: dict, markers: Path, terminal_ar
     target = terminal_args[selector] if selector is not None and not latest else None
     requested_cwd = options.get("--cd") or options.get("-C")
     selected_cwd = (cwd / (requested_cwd or ".")).resolve()
-    profile = with_router_defaults(codex, profile)
-    router_config = {key: profile[key] for key in (COMPACT_LIMIT, "agents", "features", "hooks") if key in profile}
-
     start_daemon(codex)
     with server_connection(codex) as connection:
         thread_id = choose_thread(connection, options, selected_cwd, target)
@@ -415,12 +494,17 @@ def launch_existing_router(codex: str, profile: dict, markers: Path, terminal_ar
             if is_exec:
                 print("No matching session to resume.", file=sys.stderr)
                 return 1
+            profile = with_router_defaults(connection, profile, selected_cwd, attached=True, arguments=before + after)
             thread_id = start_router(codex, connection, profile, markers, selected_cwd)
         else:
             thread_id = str(uuid.UUID(thread_id))
             marker = markers / thread_id
-            if method == "resume":
-                prior = connection.request(5, "thread/read", {"threadId": thread_id})["thread"]
+            prior = connection.request(5, "thread/read", {"threadId": thread_id})["thread"]
+            config_cwd = selected_cwd if is_exec and requested_cwd is not None else Path(prior.get("cwd") or selected_cwd)
+            profile = with_router_defaults(
+                connection, profile, config_cwd, attached=not is_exec, arguments=before + after,
+            )
+            router_config = {key: profile[key] for key in (COMPACT_LIMIT, "agents", "features", "hooks") if key in profile}
             router_params = {
                 "threadId": thread_id,
                 "excludeTurns": True,
@@ -441,6 +525,9 @@ def launch_existing_router(codex: str, profile: dict, markers: Path, terminal_ar
                     connection.request(6, "thread/unsubscribe", {"threadId": thread_id})
                     response = connection.request(7, "thread/fork", router_params)["thread"]
                     print("gpt: The original session is still open. Continuing its saved history in a new router thread.", file=sys.stderr)
+                elif same_runtime:
+                    print("gpt: The loaded router keeps its current settings. "
+                          "Use a fork or reopen after it unloads to apply new settings.", file=sys.stderr)
             thread_id = mark_router(markers, response)
         launch_args = terminal_args.copy()
         if method == "fork":
@@ -484,9 +571,9 @@ def main() -> int:
             return launch_standalone(args.codex, terminal_args)
         args.launch = True
 
-    profile = with_router_defaults(args.codex, profile)
     start_daemon(args.codex)
     with server_connection(args.codex) as connection:
+        profile = with_router_defaults(connection, profile, args.cwd.resolve(), attached=args.launch)
         thread_id = start_router(args.codex, connection, profile, markers, args.cwd)
         if not args.launch:
             print(thread_id)

@@ -103,17 +103,23 @@ would write to, and that the integration ref is green.
 
 ## Wait by event, never poll
 
-After dispatching, start one long event-based wait and wake only for a worker
-message or completion, or new user input. No agent-listing calls, no loop of
-short waits, no inspecting worktrees, no periodic checks on how big a worker
-has grown. A bounded poll is allowed only for external state with no event
-source (a hosted CI run), at an interval matched to how fast it changes.
+Keep doing useful authorized work after dispatching. When the attached launch
+instructions confirm automatic worker handoff wake, end the turn as soon as
+only worker handoffs are pending. The runtime listens for a handoff or user
+input. Use a native worker event wait instead while a goal is active or when
+the launch has not confirmed automatic wake. Use the longest supported wait
+(up to one hour where supported). If the wait expires and a known handoff is
+still outstanding, wait again without issuing a progress report for the timeout.
 
-When a user follow-up arrives during `gpt` routing, answer quick questions and
-status requests in commentary, then continue the assigned work or return to an
-event wait. Apply any steering before continuing. Honor an explicit pause,
-stop, or cancellation and record it in the current state. If a completion
-wakes the router later, keep the user's decision in effect.
+Do not list workers, check their status, inspect worker worktrees, or run shell
+or sleep loops as a way to wait. Bounded polling is reserved for external state
+with no event source, such as a hosted CI run.
+
+Answer quick questions and status requests from current state, then continue
+the assigned work or return to the same listening mode. Apply any steering
+before continuing. Honor an explicit pause, stop, or cancellation and record
+it in the current state. If a completion wakes the router later, keep the
+user's decision in effect. Reconcile from git before acting on handoffs.
 
 **Dispatch in the same turn you announce it.**
 
