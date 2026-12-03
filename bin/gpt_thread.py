@@ -271,8 +271,6 @@ def router_feature_options(arguments: Sequence[tuple[int, str | None, str | None
     return overrides
 
 
-# REVIEW [P1]: In legacy worker mode, a completion after a status reply still
-# requires another user message. See test_router_wake.RouterWakeTests.
 def with_router_defaults(
     connection: ServerConnection, profile: dict, cwd: Path, *,
     attached: bool, arguments: Sequence[tuple[int, str | None, str | None]] = (),

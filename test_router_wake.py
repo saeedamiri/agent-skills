@@ -20,8 +20,14 @@ class RouterWakeTests(unittest.TestCase):
     def test_attached_router_wakes_after_status_turn_ends(self):
         self.exercise_attachment("steered_status")
 
-    def test_attached_router_waits_passively_through_status_and_pause(self):
+    def test_attached_router_waits_passively_after_a_plain_status_turn(self):
         self.exercise_attachment("passive")
+
+    def test_attached_router_preserves_a_pause_after_the_worker_handoff(self):
+        self.exercise_attachment("pause")
+
+    def test_explicit_interrupt_stops_the_foreground_wait(self):
+        self.exercise_attachment("interrupt")
 
     def test_active_goal_continues_after_yield_and_can_use_a_native_event_wait(self):
         self.exercise_attachment("goal")
@@ -42,6 +48,8 @@ class RouterWakeTests(unittest.TestCase):
         waiting_worker = threading.Event()
         goal_set = threading.Event()
         router_calls = []
+        passive = scenario in {"passive", "pause"}
+        yields_after_dispatch = passive or scenario == "goal"
         sequence = itertools.count(1)
         router_requests = itertools.count(1)
         status_prompt = "How is it going?"
@@ -94,6 +102,7 @@ class RouterWakeTests(unittest.TestCase):
                 if scenario == "opt_out":
                     self.assertNotEqual(namespace, "collaboration")
                     self.assertIn("wake is unavailable or unconfirmed", instruction_text)
+                    self.assertIn("rearm only as needed", instruction_text)
                 else:
                     self.assertEqual(namespace, "collaboration")
                     self.assertIn("end the turn", instruction_text)
@@ -103,7 +112,7 @@ class RouterWakeTests(unittest.TestCase):
                 if namespace == "collaboration":
                     arguments["task_name"] = "fixture"
                 return call(namespace, "spawn_agent", arguments)
-            if step == 2 and scenario in {"passive", "goal"}:
+            if step == 2 and yields_after_dispatch:
                 if scenario == "goal" and not goal_set.wait(8):
                     raise RuntimeError("The fixture failed to activate the goal.")
                 return answer(dispatch_reply)
@@ -119,7 +128,7 @@ class RouterWakeTests(unittest.TestCase):
                     arguments["targets"] = [json.loads(output)["agent_id"]]
                 return call(namespace, "wait_agent", arguments)
             if any(worker_result in json.dumps(item) for item in items):
-                if scenario == "passive":
+                if scenario == "pause":
                     self.assertIn(pause_prompt, user_text)
                     return answer(paused_handoff)
                 return answer(result_reply)
@@ -204,6 +213,11 @@ enabled = false
                 self.assertEqual(completion["turn"]["status"], "completed")
                 self.assertIn(reply, [item.get("text") for item in completion["turn"]["items"]])
 
+            def expect_quiet(connection, thread_id):
+                with self.assertRaises(TimeoutError):
+                    event(connection, "turn/started", lambda p: p["threadId"] == thread_id, timeout=3)
+                self.assertEqual([name for name, _ in router_calls], ["spawn_agent"])
+
             def attached_terminal(codex, terminal_args):
                 command, thread_id = terminal_args
                 self.assertEqual(command, "resume")
@@ -212,7 +226,7 @@ enabled = false
                     self.assertEqual(attached["id"], thread_id)
                     original = start_turn(connection, 3, thread_id, "Start the fixture cycle.")
                     worker_id = None
-                    waiting = scenario in {"passive", "goal"}
+                    waiting = yields_after_dispatch
                     deadline = time.monotonic() + 8
                     while worker_id is None or not waiting:
                         message = connection.receive(deadline)
@@ -222,6 +236,14 @@ enabled = false
                         if message.get("method") == "item/started" and params["item"].get("tool") == "wait":
                             waiting = True
                     self.assertTrue(waiting_worker.wait(3))
+                    if scenario == "interrupt":
+                        connection.request(4, "turn/interrupt", {"threadId": thread_id, "turnId": original})
+                        completion = event(connection, "turn/completed", lambda p: p["turn"]["id"] == original)
+                        self.assertEqual(completion["turn"]["status"], "interrupted")
+                        release_worker.set()
+                        with self.assertRaises(TimeoutError):
+                            event(connection, "turn/started", lambda p: p["threadId"] == thread_id, timeout=3)
+                        return 0
                     if scenario == "goal":
                         connection.request(4, "thread/goal/set", {
                             "threadId": thread_id, "origin": "user", "objective": "Receive the fixture handoff.",
@@ -239,13 +261,16 @@ enabled = false
                         release_worker.set()
                         completed_turn(connection, continuation_id, result_reply)
                         return 0
-                    if scenario == "passive":
+                    if passive:
                         completed_turn(connection, original, dispatch_reply)
+                        if scenario == "passive":
+                            expect_quiet(connection, thread_id)
                         status = start_turn(connection, 4, thread_id, status_prompt)
                         completed_turn(connection, status, status_reply)
-                        pause = start_turn(connection, 6, thread_id, pause_prompt)
-                        completed_turn(connection, pause, pause_reply)
-                        self.assertEqual([name for name, _ in router_calls], ["spawn_agent"])
+                        expect_quiet(connection, thread_id)
+                        if scenario == "pause":
+                            pause = start_turn(connection, 6, thread_id, pause_prompt)
+                            completed_turn(connection, pause, pause_reply)
                     else:
                         connection.request(4, "turn/steer", {
                             "threadId": thread_id, "expectedTurnId": original,
@@ -285,9 +310,9 @@ enabled = false
                         self.fail("Worker completed after the status turn. Its result required another user turn.")
                     self.assertNotEqual(scenario, "opt_out", "Profile opt-out unexpectedly enabled automatic wake.")
                     self.assertIn(wake, router_completions, "The automatic follow-up turn did not finish.")
-                    expected_reply = paused_handoff if scenario == "passive" else result_reply
+                    expected_reply = paused_handoff if scenario == "pause" else result_reply
                     self.assertIn(expected_reply, [item.get("text") for item in router_completions[wake]["items"]])
-                    if scenario == "passive":
+                    if passive:
                         self.assertEqual([name for name, _ in router_calls], ["spawn_agent"])
                 return 0
 
