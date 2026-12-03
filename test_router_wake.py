@@ -43,32 +43,42 @@ class RouterWakeTests(unittest.TestCase):
                 "content": [{"type": "output_text", "text": text, "annotations": []}],
             }
 
-        def call(name, arguments):
+        def call(namespace, name, arguments):
             index = next(sequence)
             return {
-                "type": "function_call", "name": name, "namespace": "multi_agent_v1",
+                "type": "function_call", "name": name, "namespace": namespace,
                 "id": f"function_{index}", "call_id": f"call_{index}",
                 "arguments": json.dumps(arguments), "status": "completed",
             }
 
-        def choose_item(items):
+        def choose_item(request):
+            items = request["input"]
             user_text = [part["text"] for item in items if item.get("role") == "user"
                          for part in item.get("content", []) if part["type"] == "input_text"]
-            if worker_prompt in user_text:
+            worker_task = any(item.get("type") == "agent_message"
+                              and item.get("recipient") == "/root/fixture"
+                              and worker_prompt in json.dumps(item) for item in items)
+            if worker_prompt in user_text or worker_task:
                 waiting_worker.set()
                 if not release_worker.wait(25):
                     raise RuntimeError("The fixture failed to release the worker.")
                 return answer(worker_result)
+            namespace = next(tool["name"] for tool in request["tools"]
+                             if any(call["name"] == "spawn_agent" for call in tool.get("tools", [])))
             step = next(router_requests)
             if step == 1:
-                return call("spawn_agent", {"message": worker_prompt})
+                arguments = {"message": worker_prompt}
+                if namespace == "collaboration":
+                    arguments["task_name"] = "fixture"
+                return call(namespace, "spawn_agent", arguments)
             if step == 2:
-                output = next(item["output"] for item in reversed(items)
-                              if item["type"] == "function_call_output")
-                return call("wait_agent", {
-                    "targets": [json.loads(output)["agent_id"]], "timeout_ms": 10000,
-                })
-            if any(worker_result in text for text in user_text):
+                arguments = {"timeout_ms": 10000}
+                if namespace != "collaboration":
+                    output = next(item["output"] for item in reversed(items)
+                                  if item["type"] == "function_call_output")
+                    arguments["targets"] = [json.loads(output)["agent_id"]]
+                return call(namespace, "wait_agent", arguments)
+            if any(worker_result in json.dumps(item) for item in items):
                 return answer(result_reply)
             if status_prompt in user_text:
                 return answer(status_reply)
@@ -80,7 +90,7 @@ class RouterWakeTests(unittest.TestCase):
 
             def do_POST(self):
                 request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                item = choose_item(request["input"])
+                item = choose_item(request)
                 response = {
                     "id": f"response_{next(sequence)}", "object": "response",
                     "status": "completed", "output": [item],
@@ -149,8 +159,16 @@ enabled = false
                     attached = connection.request(2, "thread/resume", {"threadId": thread_id})["thread"]
                     self.assertEqual(attached["id"], thread_id)
                     original = start_turn(connection, 3, thread_id, "Start the fixture cycle.")
-                    waiting = event(connection, "item/started", lambda p: p["item"].get("tool") == "wait")
-                    worker_id, = waiting["item"]["receiverThreadIds"]
+                    worker_id = None
+                    waiting = False
+                    deadline = time.monotonic() + 8
+                    while worker_id is None or not waiting:
+                        message = connection.receive(deadline)
+                        params = message.get("params", {})
+                        if message.get("method") == "turn/started" and params["threadId"] != thread_id:
+                            worker_id = params["threadId"]
+                        if message.get("method") == "item/started" and params["item"].get("tool") == "wait":
+                            waiting = True
                     self.assertTrue(waiting_worker.wait(3))
                     connection.request(4, "turn/steer", {
                         "threadId": thread_id, "expectedTurnId": original,
@@ -161,17 +179,36 @@ enabled = false
                     self.assertEqual(completion["turn"]["status"], "completed")
                     self.assertIn(status_reply, [item.get("text") for item in completion["turn"]["items"]])
                     release_worker.set()
-                    finished = event(connection, "turn/completed", lambda p: p["threadId"] == worker_id)
-                    self.assertEqual(finished["turn"]["status"], "completed")
+                    worker_finished = None
+                    wake = None
+                    router_completions = {}
+                    deadline = time.monotonic() + 5
                     try:
-                        wake = event(connection, "turn/started", lambda p: p["threadId"] == thread_id, timeout=3)
+                        while not (worker_finished and wake in router_completions):
+                            message = connection.receive(deadline)
+                            method = message.get("method")
+                            if method not in {"turn/started", "turn/completed"}:
+                                continue
+                            params = message["params"]
+                            turn = params["turn"]
+                            if params["threadId"] == thread_id:
+                                if method == "turn/started":
+                                    wake = turn["id"]
+                                else:
+                                    router_completions[turn["id"]] = turn
+                            elif params["threadId"] == worker_id and method == "turn/completed":
+                                worker_finished = turn
                     except TimeoutError:
+                        pass
+                    self.assertIsNotNone(worker_finished, "The fixture worker did not finish.")
+                    self.assertEqual(worker_finished["status"], "completed")
+                    if wake is None:
                         nudge = start_turn(connection, 5, thread_id, "Manual fixture nudge.")
                         completed = event(connection, "turn/completed", lambda p: p["turn"]["id"] == nudge)
                         self.assertIn(result_reply, [item.get("text") for item in completed["turn"]["items"]])
                         self.fail("Worker completed after the status turn. Its result required another user turn.")
-                    completed = event(connection, "turn/completed", lambda p: p["turn"]["id"] == wake["turn"]["id"])
-                    self.assertIn(result_reply, [item.get("text") for item in completed["turn"]["items"]])
+                    self.assertIn(wake, router_completions, "The automatic follow-up turn did not finish.")
+                    self.assertIn(result_reply, [item.get("text") for item in router_completions[wake]["items"]])
                 return 0
 
             arguments = ["gpt_thread.py", "--codex", executable, "--profile", str(profile),

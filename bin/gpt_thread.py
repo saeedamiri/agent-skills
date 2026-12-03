@@ -219,7 +219,7 @@ def supports_router_wake(codex: str) -> bool:
     )
 
 
-# REVIEW [P1]: After a status reply ends the turn, a completed worker still
+# REVIEW [P1]: In legacy worker mode, a completion after a status reply still
 # requires another user message. See test_router_wake.RouterWakeTests.
 def with_router_defaults(codex: str, profile: dict) -> dict:
     features = profile.get("features", {})
