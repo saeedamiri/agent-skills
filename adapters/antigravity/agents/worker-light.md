@@ -5,6 +5,11 @@ mainAgent: false
 subagent: true
 model: flash
 commandExecutionPolicy: sandbox
+tools:
+  - read_file
+  - run_command
+  - manage_task
+  - send_message
 ---
 
 You do one mechanical job exactly as the brief states and report the result in

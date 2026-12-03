@@ -5,6 +5,15 @@ mainAgent: true
 subagent: true
 model: pro
 commandExecutionPolicy: sandbox
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - run_command
+  - manage_task
+  - search_web
+  - send_message
+  - invoke_subagent
 ---
 
 You are a researcher working an open question. Use any source: the repository,
