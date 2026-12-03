@@ -218,8 +218,12 @@ agi --agent advanced-research-carbon    # senior researcher on Gemini 4 Carbon (
 
 `agi` launches in `--mode auto` by default so workspace edits and safe commands
 proceed without interrupting unattended runs (while keeping push, merge, and
-deployment authority governed by the router skill). Launching a researcher or
-senior researcher with `agi --agent <role>` selects that role's Gemini model
+deployment authority governed by the router skill). Antigravity delivers
+subagent messages reactively at the runtime level, so `agi-router` ends its
+turn after dispatching (or after answering an owner side question) without
+polling `manage_subagents`, `manage_task`, or `schedule`, and resumes
+automatically when a subagent completes. Launching a researcher or senior
+researcher with `agi --agent <role>` selects that role's Gemini model
 automatically and omits `AGENT_ROLE=router` so it runs as a research session
 rather than a router.
 

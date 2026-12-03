@@ -238,7 +238,7 @@ class AntigravityContextCapTests(unittest.TestCase):
                 "modelName": "gemini-4-neon-high",
                 "toolCall": {"id": "t2", "name": "run_command", "args": {"CommandLine": "git status && git commit -m wip"}},
             })
-            self.assertEqual(git_out, {})
+            self.assertEqual(git_out, {"decision": "allow"})
 
     def test_neon_512k_clamps_advanced_research_while_carbon_1m_keeps_500k_550k(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -276,7 +276,7 @@ class AntigravityContextCapTests(unittest.TestCase):
                 "modelName": "gemini-4-carbon-high",
                 "toolCall": {"id": "t2", "name": "read_file", "args": {"Path": "a.py"}},
             })
-            self.assertEqual(carbon_out, {})
+            self.assertEqual(carbon_out, {"decision": "allow"})
 
     def test_router_preinvocation_reminds_at_185k_and_detects_compaction(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -297,7 +297,7 @@ class AntigravityContextCapTests(unittest.TestCase):
                 "modelName": "gemini-4-neon-high",
                 "toolCall": {"id": "t1", "name": "run_command", "args": {"CommandLine": "echo hi"}},
             }, env_extra={"AGENT_ROLE": "router"})
-            self.assertEqual(pre_out, {})
+            self.assertEqual(pre_out, {"decision": "allow"})
 
             # Non-router main session gets nothing on PreInvocation.
             non_router = self._run_hook({
@@ -383,6 +383,22 @@ class AntigravityInstallerTests(unittest.TestCase):
                 self.assertEqual((cfg_dir / "agi.config.json").read_text(encoding="utf-8"), custom_cfg)
                 self.assertEqual(link_mock.call_count, 6)
                 self.assertEqual(path_mock.call_count, 2)
+
+    def test_all_antigravity_agents_declare_required_tools(self):
+        agents_dir = ROOT / "adapters" / "antigravity" / "agents"
+        files = sorted(agents_dir.glob("*.md"))
+        self.assertGreaterEqual(len(files), 11)
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            self.assertIn("\ntools:\n", text, f"{path.name} must declare explicit tools")
+            self.assertIn("  - run_command\n", text, f"{path.name} missing run_command")
+            self.assertIn("  - read_file\n", text, f"{path.name} missing read_file")
+        router = (agents_dir / "agi-router.md").read_text(encoding="utf-8")
+        self.assertIn("  - invoke_subagent\n", router)
+        self.assertIn("Wait reactively, never poll:", router)
+        light = (agents_dir / "worker-light.md").read_text(encoding="utf-8")
+        self.assertNotIn("  - edit_file\n", light)
+        self.assertNotIn("  - write_file\n", light)
 
 
 if __name__ == "__main__":
