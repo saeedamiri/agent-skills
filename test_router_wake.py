@@ -1,0 +1,200 @@
+import itertools
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+from test_gpt_remote import thread_start
+
+
+@unittest.skipUnless(os.environ.get("GPT_REMOTE_INTEGRATION"), "set GPT_REMOTE_INTEGRATION=1")
+class RouterWakeTests(unittest.TestCase):
+    def test_attached_router_wakes_after_status_turn_ends(self):
+        executable = os.environ.get("GPT_CODEX_EXE") or shutil.which("codex")
+        if not executable:
+            self.skipTest("CLI executable unavailable")
+        try:
+            import psutil
+        except ImportError:
+            self.skipTest("psutil required to clean up the isolated background server")
+
+        release_worker = threading.Event()
+        waiting_worker = threading.Event()
+        sequence = itertools.count(1)
+        router_requests = itertools.count(1)
+        status_prompt = "How is it going?"
+        worker_prompt = "Run the fixture worker."
+        worker_result = "Worker fixture result."
+        result_reply = "Router received the worker result."
+        status_reply = "One worker is still running."
+
+        def answer(text):
+            return {
+                "type": "message", "id": f"message_{next(sequence)}",
+                "role": "assistant", "status": "completed", "phase": "final_answer",
+                "content": [{"type": "output_text", "text": text, "annotations": []}],
+            }
+
+        def call(name, arguments):
+            index = next(sequence)
+            return {
+                "type": "function_call", "name": name, "namespace": "multi_agent_v1",
+                "id": f"function_{index}", "call_id": f"call_{index}",
+                "arguments": json.dumps(arguments), "status": "completed",
+            }
+
+        def choose_item(items):
+            user_text = [part["text"] for item in items if item.get("role") == "user"
+                         for part in item.get("content", []) if part["type"] == "input_text"]
+            if worker_prompt in user_text:
+                waiting_worker.set()
+                if not release_worker.wait(25):
+                    raise RuntimeError("The fixture failed to release the worker.")
+                return answer(worker_result)
+            step = next(router_requests)
+            if step == 1:
+                return call("spawn_agent", {"message": worker_prompt})
+            if step == 2:
+                output = next(item["output"] for item in reversed(items)
+                              if item["type"] == "function_call_output")
+                return call("wait_agent", {
+                    "targets": [json.loads(output)["agent_id"]], "timeout_ms": 10000,
+                })
+            if any(worker_result in text for text in user_text):
+                return answer(result_reply)
+            if status_prompt in user_text:
+                return answer(status_reply)
+            raise RuntimeError("The fixture did not receive the steer or worker result.")
+
+        class Provider(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                item = choose_item(request["input"])
+                response = {
+                    "id": f"response_{next(sequence)}", "object": "response",
+                    "status": "completed", "output": [item],
+                }
+                events = (
+                    {"type": "response.created",
+                     "response": {**response, "status": "in_progress", "output": []}},
+                    {"type": "response.output_item.added", "output_index": 0, "item": item},
+                    {"type": "response.output_item.done", "output_index": 0, "item": item},
+                    {"type": "response.completed", "response": response},
+                )
+                body = "".join(f"data: {json.dumps(event)}\n\n" for event in events).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as provider:
+            serving = threading.Thread(target=provider.serve_forever, daemon=True)
+            serving.start()
+            directory = tempfile.mkdtemp(prefix="router-wake-")
+            home = Path(directory).resolve()
+            self.assertEqual(home.parent, Path(tempfile.gettempdir()).resolve())
+            env = {"CODEX_HOME": str(home), "ROUTER_FIXTURE_KEY": "fixture-value"}
+            config = f"""
+model = "fixture"
+model_provider = "fixture"
+approval_policy = "never"
+sandbox_mode = "read-only"
+[model_providers.fixture]
+name = "Fixture"
+base_url = "http://127.0.0.1:{provider.server_port}/v1"
+wire_api = "responses"
+env_key = "ROUTER_FIXTURE_KEY"
+supports_websockets = false
+request_max_retries = 0
+stream_max_retries = 0
+[analytics]
+enabled = false
+"""
+            (home / "config.toml").write_text(config, encoding="utf-8")
+            profile = home / "gpt.config.toml"
+            profile.write_text(
+                'developer_instructions = "Route the fixture."\n'
+                'approval_policy = "never"\nsandbox_mode = "read-only"\n',
+                encoding="utf-8",
+            )
+
+            def event(connection, method, predicate, timeout=16):
+                deadline = time.monotonic() + timeout
+                while True:
+                    message = connection.receive(deadline)
+                    if message.get("method") == method and predicate(message["params"]):
+                        return message["params"]
+
+            def start_turn(connection, identifier, thread_id, prompt):
+                return connection.request(identifier, "turn/start", {
+                    "threadId": thread_id, "input": [{"type": "text", "text": prompt}],
+                })["turn"]["id"]
+
+            def attached_terminal(codex, terminal_args):
+                command, thread_id = terminal_args
+                self.assertEqual(command, "resume")
+                with thread_start.server_connection(codex) as connection:
+                    attached = connection.request(2, "thread/resume", {"threadId": thread_id})["thread"]
+                    self.assertEqual(attached["id"], thread_id)
+                    original = start_turn(connection, 3, thread_id, "Start the fixture cycle.")
+                    waiting = event(connection, "item/started", lambda p: p["item"].get("tool") == "wait")
+                    worker_id, = waiting["item"]["receiverThreadIds"]
+                    self.assertTrue(waiting_worker.wait(3))
+                    connection.request(4, "turn/steer", {
+                        "threadId": thread_id, "expectedTurnId": original,
+                        "input": [{"type": "text", "text": status_prompt}],
+                    })
+                    completion = event(connection, "turn/completed",
+                                       lambda p: p["threadId"] == thread_id and p["turn"]["id"] == original)
+                    self.assertEqual(completion["turn"]["status"], "completed")
+                    self.assertIn(status_reply, [item.get("text") for item in completion["turn"]["items"]])
+                    release_worker.set()
+                    finished = event(connection, "turn/completed", lambda p: p["threadId"] == worker_id)
+                    self.assertEqual(finished["turn"]["status"], "completed")
+                    try:
+                        wake = event(connection, "turn/started", lambda p: p["threadId"] == thread_id, timeout=3)
+                    except TimeoutError:
+                        nudge = start_turn(connection, 5, thread_id, "Manual fixture nudge.")
+                        completed = event(connection, "turn/completed", lambda p: p["turn"]["id"] == nudge)
+                        self.assertIn(result_reply, [item.get("text") for item in completed["turn"]["items"]])
+                        self.fail("Worker completed after the status turn. Its result required another user turn.")
+                    completed = event(connection, "turn/completed", lambda p: p["turn"]["id"] == wake["turn"]["id"])
+                    self.assertIn(result_reply, [item.get("text") for item in completed["turn"]["items"]])
+                return 0
+
+            arguments = ["gpt_thread.py", "--codex", executable, "--profile", str(profile),
+                         "--cwd", str(home), "--dispatch", "--"]
+            try:
+                with (mock.patch.dict(os.environ, env),
+                      mock.patch.object(sys, "argv", arguments),
+                      mock.patch.object(thread_start, "launch_terminal", side_effect=attached_terminal)):
+                    try:
+                        self.assertEqual(thread_start.main(), 0)
+                    finally:
+                        subprocess.run([executable, "app-server", "daemon", "stop"],
+                                       capture_output=True, check=False)
+                        for process in psutil.process_iter(["exe", "cmdline"]):
+                            try:
+                                binary = process.info["exe"]
+                                if (binary and Path(binary).resolve().is_relative_to(home)
+                                        and "pid-update-loop" in (process.info["cmdline"] or [])):
+                                    process.terminate()
+                                    process.wait(timeout=5)
+                            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                                continue
+            finally:
+                release_worker.set()
+                provider.shutdown()
+                shutil.rmtree(home, ignore_errors=True)

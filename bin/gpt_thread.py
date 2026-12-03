@@ -219,6 +219,8 @@ def supports_router_wake(codex: str) -> bool:
     )
 
 
+# REVIEW [P1]: After a status reply ends the turn, a completed worker still
+# requires another user message. See test_router_wake.RouterWakeTests.
 def with_router_defaults(codex: str, profile: dict) -> dict:
     features = profile.get("features", {})
     if isinstance(features, dict) and WAKE_ON_AGENT_MESSAGES not in features and supports_router_wake(codex):
