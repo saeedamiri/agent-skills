@@ -109,6 +109,12 @@ short waits, no inspecting worktrees, no periodic checks on how big a worker
 has grown. A bounded poll is allowed only for external state with no event
 source (a hosted CI run), at an interval matched to how fast it changes.
 
+When a user follow-up arrives during `gpt` routing, answer quick questions and
+status requests in commentary, then continue the assigned work or return to an
+event wait. Apply any steering before continuing. Honor an explicit pause,
+stop, or cancellation and record it in the current state. If a completion
+wakes the router later, keep the user's decision in effect.
+
 **Dispatch in the same turn you announce it.**
 
 ## Choosing the lane

@@ -115,6 +115,15 @@ the local server, where `/rc` can enable remote control and pair a device. The
 new thread is named `Router in <directory>` so it can be resumed before its first
 prompt. This launch requires Python 3.11 or newer. `gpt "prompt"` starts the same way.
 
+On runtimes with `wake_on_agent_messages`, managed router launches enable it by
+default. While the router stays attached, a worker result can start a follow-up
+turn even if the router ended its previous turn. Ask status questions normally.
+The router answers in commentary and then continues the work or waits for the
+next event. Set `wake_on_agent_messages = false` under `[features]` in the router
+profile to opt out. The default applies when the thread configuration is loaded.
+An already running thread keeps its current settings until reloaded. Automatic
+wake depends on the thread staying loaded, so keep its terminal open.
+
 `gpt resume` and `gpt resume <session-id>` connect to the local server. Other
 command forms retain the standalone launch path. Newly created router threads
 retain their marker when resumed from another device. Existing standalone router

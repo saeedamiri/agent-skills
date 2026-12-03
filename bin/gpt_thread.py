@@ -19,6 +19,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 COMPACT_LIMIT = "model_auto_compact_token_limit"
+WAKE_ON_AGENT_MESSAGES = "wake_on_agent_messages"
 VALUE_OPTIONS = {
     "-a", "--ask-for-approval", "--add-dir", "-C", "--cd", "-c", "--config", "--enable",
     "--disable", "-i", "--image", "--local-provider", "-m", "--model", "-p", "--profile",
@@ -204,6 +205,27 @@ def server_connection(codex: str):
         connection.close()
 
 
+def supports_router_wake(codex: str) -> bool:
+    try:
+        result = subprocess.run(
+            [codex, "features", "list"], stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+            timeout=5, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and any(
+        line.startswith(f"{WAKE_ON_AGENT_MESSAGES} ") for line in result.stdout.splitlines()
+    )
+
+
+def with_router_defaults(codex: str, profile: dict) -> dict:
+    features = profile.get("features", {})
+    if isinstance(features, dict) and WAKE_ON_AGENT_MESSAGES not in features and supports_router_wake(codex):
+        return dict(profile, features={**features, WAKE_ON_AGENT_MESSAGES: True})
+    return profile
+
+
 def router_permissions(profile: dict) -> dict:
     return {
         "approvalPolicy": profile.get("approval_policy", "on-request"),
@@ -379,6 +401,7 @@ def launch_existing_router(codex: str, profile: dict, markers: Path, terminal_ar
     target = terminal_args[selector] if selector is not None and not latest else None
     requested_cwd = options.get("--cd") or options.get("-C")
     selected_cwd = (cwd / (requested_cwd or ".")).resolve()
+    profile = with_router_defaults(codex, profile)
     router_config = {key: profile[key] for key in (COMPACT_LIMIT, "agents", "features", "hooks") if key in profile}
 
     start_daemon(codex)
@@ -459,6 +482,7 @@ def main() -> int:
             return launch_standalone(args.codex, terminal_args)
         args.launch = True
 
+    profile = with_router_defaults(args.codex, profile)
     start_daemon(args.codex)
     with server_connection(args.codex) as connection:
         thread_id = start_router(args.codex, connection, profile, markers, args.cwd)

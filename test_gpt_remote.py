@@ -66,12 +66,16 @@ class RemoteRouterStartTests(unittest.TestCase):
             with (
                 mock.patch.dict(os.environ, {"CODEX_HOME": directory, "AGENT_ROLE": "router", "CONTEXT_CAP_MAIN": "185"}),
                 mock.patch.object(sys, "argv", ["gpt_thread.py", "--codex", "codex", "--profile", str(profile)]),
-                mock.patch.object(thread_start.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as daemon_run,
+                mock.patch.object(thread_start.subprocess, "run", side_effect=[
+                    subprocess.CompletedProcess([], 0, stdout="wake_on_agent_messages  under development  false\n"),
+                    subprocess.CompletedProcess([], 0),
+                ]) as cli_run,
                 mock.patch.object(thread_start, "ServerConnection", side_effect=[connection, resumed]),
                 contextlib.redirect_stdout(output),
             ):
                 self.assertEqual(thread_start.main(), 0)
-                daemon_environment = daemon_run.call_args.kwargs["env"]
+                self.assertEqual(cli_run.call_args_list[0].args[0], ["codex", "features", "list"])
+                daemon_environment = cli_run.call_args.kwargs["env"]
                 self.assertNotIn("AGENT_ROLE", daemon_environment)
                 self.assertNotIn("CONTEXT_CAP_MAIN", daemon_environment)
                 os.environ["AGENT_ROLE"] = ""
@@ -95,6 +99,8 @@ class RemoteRouterStartTests(unittest.TestCase):
             self.assertEqual(params["developerInstructions"], "Route this thread.")
             self.assertEqual(params["config"]["model_auto_compact_token_limit"], 202000)
             self.assertTrue(params["config"]["features"]["subagent_default_context_limits"])
+            self.assertTrue(params["config"]["features"]["wake_on_agent_messages"])
+            self.assertNotIn("wake_on_agent_messages", profile.read_text(encoding="utf-8"))
             self.assertEqual(params["approvalPolicy"], "on-request")
             self.assertEqual(params["approvalsReviewer"], "auto_review")
             self.assertEqual(params["sandbox"], "workspace-write")
@@ -118,6 +124,7 @@ class RemoteRouterStartTests(unittest.TestCase):
             with (
                 mock.patch.dict(os.environ, {"CODEX_HOME": directory}),
                 mock.patch.object(sys, "argv", ["gpt_thread.py", "--codex", "codex", "--profile", str(profile)]),
+                mock.patch.object(thread_start, "supports_router_wake", return_value=False),
                 mock.patch.object(thread_start.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)),
                 mock.patch.object(thread_start, "ServerConnection", side_effect=[connection, resumed]),
             ):
@@ -200,6 +207,13 @@ class RouterResumeTests(unittest.TestCase):
         self.markers = self.cwd / "router-threads"
         self.connection = self.enterContext(mock.patch.object(thread_start, "server_connection")).return_value.__enter__.return_value
         self.enterContext(mock.patch.object(thread_start, "start_daemon"))
+        self.supports_wake = self.enterContext(mock.patch.object(
+            thread_start, "supports_router_wake", return_value=True,
+        ))
+        self.expected_config = {
+            thread_start.COMPACT_LIMIT: 202000,
+            "features": {"wake_on_agent_messages": True},
+        }
         self.launch = self.enterContext(mock.patch.object(
             thread_start, "launch_terminal", wraps=thread_start.launch_terminal, return_value=0,
         ))
@@ -218,7 +232,7 @@ class RouterResumeTests(unittest.TestCase):
         if method in {"thread/resume", "thread/fork"}:
             self.assertEqual(params["threadId"], self.previous)
             self.assertEqual(params["developerInstructions"], self.profile["developer_instructions"])
-            self.assertEqual(params["config"], {thread_start.COMPACT_LIMIT: 202000})
+            self.assertEqual(params["config"], self.expected_config)
             return {"thread": {"id": self.fork if method == "thread/fork" else self.previous, "sessionId": self.runtime}}
         raise AssertionError(method)
 
@@ -277,7 +291,7 @@ class RouterResumeTests(unittest.TestCase):
         self.assertIn("exec", filters["sourceKinds"])
         self.connection.request.assert_any_call(2, "thread/resume", {
             "threadId": self.previous, "excludeTurns": True,
-            "config": {thread_start.COMPACT_LIMIT: 202000},
+            "config": self.expected_config,
             "developerInstructions": self.profile["developer_instructions"],
             "cwd": str(self.cwd / "subdir"), "approvalPolicy": "on-request",
             "approvalsReviewer": "auto_review", "sandbox": "workspace-write",
@@ -295,6 +309,19 @@ class RouterResumeTests(unittest.TestCase):
             "codex", "--approve-for-me", "--profile", "gpt", "--no-daemon", "resume", "--last",
         ])
         self.assertEqual(invoke.call_args.kwargs["env"]["AGENT_ROLE"], "router")
+        self.supports_wake.assert_not_called()
+
+    def test_resume_preserves_profile_opt_out(self):
+        features = {"wake_on_agent_messages": False, "multi_agent": True}
+        self.profile = dict(self.profile, features=features)
+        self.expected_config = {thread_start.COMPACT_LIMIT: 202000, "features": features}
+        self.assertEqual(self.run_launcher("resume", self.previous), 0)
+        self.supports_wake.assert_not_called()
+
+    def test_resume_skips_default_when_runtime_does_not_support_it(self):
+        self.supports_wake.return_value = False
+        self.expected_config = {thread_start.COMPACT_LIMIT: 202000}
+        self.assertEqual(self.run_launcher("resume", self.previous), 0)
 
     def test_attached_unmarked_session_opens_a_router_fork(self):
         for status in ("active", "idle"):
