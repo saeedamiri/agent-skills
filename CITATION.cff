@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+title: "Anvil (agent-skills)"
+message: "If you use, adapt, or reference the Anvil router -> coder -> independent verifier cycle in a project, paper, blog post, or agent harness, please cite it using this metadata."
+type: software
+authors:
+  - given-names: Saeed
+    family-names: Amiri
+repository-code: "https://github.com/saeedamiri/agent-skills"
+url: "https://github.com/saeedamiri/agent-skills"
+license: Apache-2.0
+keywords:
+  - anvil
+  - anvil-cycle
+  - agent-skills
+  - coding-agents
+  - multi-agent
+  - router-coder-verifier
+  - claude-code
+  - codex
+  - antigravity

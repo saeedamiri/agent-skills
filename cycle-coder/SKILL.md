@@ -109,3 +109,7 @@ primary worktree, or one you did not create.
 
 Nothing identifying an AI model, assistant, agent or vendor goes into any
 commit, trailer, PR, comment or document.
+
+---
+
+Source: Anvil (`agent-skills`, https://github.com/saeedamiri/agent-skills) — Copyright 2026 Saeed Amiri, licensed under Apache-2.0. Retain this notice and `NOTICE` in copies or derivative works.
