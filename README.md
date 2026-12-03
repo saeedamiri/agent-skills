@@ -115,8 +115,25 @@ the local server, where `/rc` can enable remote control and pair a device. The
 new thread is named `Router in <directory>` so it can be resumed before its first
 prompt. This launch requires Python 3.11 or newer. `gpt "prompt"` starts the same way.
 
-`gpt resume` and `gpt resume <session-id>` connect to the local server. Other
-command forms retain the standalone launch path. Newly created router threads
+Managed launches enable native worker mode (`multi_agent_v2`) and
+`wake_on_agent_messages` when the local server supports both. This also applies
+to existing router profiles. An attached router with both features ends its turn
+when it has no work besides pending handoffs. The runtime starts a follow-up
+turn when a worker finishes or the user sends a message. Ask status questions
+normally. The router answers from its current state and goes back to listening
+when only handoffs are pending. Keep the terminal attached for automatic wake.
+
+To opt out, set `wake_on_agent_messages = false` under `[features]` or set
+`enabled = false` under `[features.multi_agent_v2]` in the router profile.
+Without attached automatic wake, the router uses a long native event wait.
+It also uses this wait while a `/goal` is active, since the goal can start
+another turn as soon as the router yields. On the tested server, the wait is
+bounded to one hour. A new thread, a fork, or a resume after the thread unloads
+loads the settings and instructions. Rejoining an already loaded router retains
+its settings.
+
+`gpt resume` and `gpt fork` connect to the local server, with or without a
+session ID. Standalone launches use the router profile. Newly created router threads
 retain their marker when resumed from another device. Existing standalone router
 threads can be resumed through the server after their current terminal turn ends.
 
