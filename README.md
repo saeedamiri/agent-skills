@@ -125,14 +125,15 @@ when only handoffs are pending. Keep the terminal attached for automatic wake.
 
 To opt out, set `wake_on_agent_messages = false` under `[features]` or set
 `enabled = false` under `[features.multi_agent_v2]` in the router profile.
-Without attached automatic wake, and while a `/goal` is active, the router uses
-a long native event wait. On the tested server this wait is bounded to one
-hour. A new thread, a fork, or a resume after the thread unloads loads the
-settings and instructions. Rejoining an already loaded router retains its
-settings.
+Without attached automatic wake, the router uses a long native event wait.
+It also uses this wait while a `/goal` is active, since the goal can start
+another turn as soon as the router yields. On the tested server, the wait is
+bounded to one hour. A new thread, a fork, or a resume after the thread unloads
+loads the settings and instructions. Rejoining an already loaded router retains
+its settings.
 
-`gpt resume` and `gpt resume <session-id>` connect to the local server. Other
-command forms retain the standalone launch path. Newly created router threads
+`gpt resume` and `gpt fork` connect to the local server, with or without a
+session ID. Standalone launches use the router profile. Newly created router threads
 retain their marker when resumed from another device. Existing standalone router
 threads can be resumed through the server after their current terminal turn ends.
 

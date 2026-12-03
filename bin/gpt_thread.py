@@ -22,6 +22,7 @@ from pathlib import Path
 COMPACT_LIMIT = "model_auto_compact_token_limit"
 WAKE_ON_AGENT_MESSAGES = "wake_on_agent_messages"
 NATIVE_WORKERS = "multi_agent_v2"
+LEGACY_WORKERS = "multi_agent"
 ROUTER_WAKE_FEATURES = {WAKE_ON_AGENT_MESSAGES, NATIVE_WORKERS}
 WORKER_WAIT_FALLBACK = """Use a native worker event wait while a goal is active or automatic
 handoff wake is unavailable. Use the longest supported wait, up to one hour
@@ -253,8 +254,9 @@ def feature_enabled(setting):
 
 def router_feature_options(arguments: Sequence[tuple[int, str | None, str | None]]) -> dict:
     overrides = {}
+    worker_features = ROUTER_WAKE_FEATURES | {LEGACY_WORKERS}
     for _, option, value in arguments:
-        if option in {"--enable", "--disable"} and value in ROUTER_WAKE_FEATURES:
+        if option in {"--enable", "--disable"} and value in worker_features:
             settings = {value: option == "--enable"}
         elif option in {"-c", "--config"} and value:
             try:
@@ -264,7 +266,7 @@ def router_feature_options(arguments: Sequence[tuple[int, str | None, str | None
         else:
             continue
         if isinstance(settings, dict):
-            for name in ROUTER_WAKE_FEATURES & settings.keys():
+            for name in worker_features & settings.keys():
                 overrides[name] = merge_feature_setting(overrides.get(name), settings[name])
     return overrides
 
@@ -294,7 +296,9 @@ def with_router_defaults(
             settings = {name: merge_feature_setting(base.get(name), features[name])
                         if name in features else base.get(name) for name in ROUTER_WAKE_FEATURES}
             enabled = [feature_enabled(setting) for setting in settings.values()]
-            if all(value is None or value is True for value in enabled):
+            legacy = feature_enabled(features.get(LEGACY_WORKERS, base.get(LEGACY_WORKERS)))
+            workers_allowed = legacy is not False or feature_enabled(settings[NATIVE_WORKERS]) is True
+            if workers_allowed and all(value is None or value is True for value in enabled):
                 for name, setting in settings.items():
                     features[name] = (
                         merge_feature_setting(setting, {"enabled": True})

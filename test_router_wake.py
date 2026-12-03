@@ -18,6 +18,18 @@ from test_gpt_remote import thread_start
 @unittest.skipUnless(os.environ.get("GPT_REMOTE_INTEGRATION"), "set GPT_REMOTE_INTEGRATION=1")
 class RouterWakeTests(unittest.TestCase):
     def test_attached_router_wakes_after_status_turn_ends(self):
+        self.exercise_attachment("steered_status")
+
+    def test_attached_router_waits_passively_through_status_and_pause(self):
+        self.exercise_attachment("passive")
+
+    def test_active_goal_continues_after_yield_and_can_use_a_native_event_wait(self):
+        self.exercise_attachment("goal")
+
+    def test_attached_profile_can_keep_legacy_worker_mode(self):
+        self.exercise_attachment("opt_out")
+
+    def exercise_attachment(self, scenario):
         executable = os.environ.get("GPT_CODEX_EXE") or shutil.which("codex")
         if not executable:
             self.skipTest("CLI executable unavailable")
@@ -28,9 +40,15 @@ class RouterWakeTests(unittest.TestCase):
 
         release_worker = threading.Event()
         waiting_worker = threading.Event()
+        goal_set = threading.Event()
+        router_calls = []
         sequence = itertools.count(1)
         router_requests = itertools.count(1)
         status_prompt = "How is it going?"
+        dispatch_reply = "Worker dispatched."
+        pause_prompt = "Pause the fixture cycle."
+        pause_reply = "Fixture cycle paused."
+        paused_handoff = "Handoff received. Fixture cycle still paused."
         worker_prompt = "Run the fixture worker."
         worker_result = "Worker fixture result."
         result_reply = "Router received the worker result."
@@ -45,6 +63,7 @@ class RouterWakeTests(unittest.TestCase):
 
         def call(namespace, name, arguments):
             index = next(sequence)
+            router_calls.append((name, arguments))
             return {
                 "type": "function_call", "name": name, "namespace": namespace,
                 "id": f"function_{index}", "call_id": f"call_{index}",
@@ -66,11 +85,32 @@ class RouterWakeTests(unittest.TestCase):
             namespace = next(tool["name"] for tool in request["tools"]
                              if any(call["name"] == "spawn_agent" for call in tool.get("tools", [])))
             step = next(router_requests)
+            instruction_text = "\n".join(
+                part["text"] for item in items if item.get("role") == "developer"
+                for part in item.get("content", []) if part["type"] == "input_text"
+            )
             if step == 1:
+                self.assertIn("Route the fixture.", instruction_text)
+                if scenario == "opt_out":
+                    self.assertNotEqual(namespace, "collaboration")
+                    self.assertIn("wake is unavailable or unconfirmed", instruction_text)
+                else:
+                    self.assertEqual(namespace, "collaboration")
+                    self.assertIn("end the turn", instruction_text)
+                    self.assertIn("after answering a status follow-up", instruction_text)
+                    self.assertIn("stops, and cancellations", instruction_text)
                 arguments = {"message": worker_prompt}
                 if namespace == "collaboration":
                     arguments["task_name"] = "fixture"
                 return call(namespace, "spawn_agent", arguments)
+            if step == 2 and scenario in {"passive", "goal"}:
+                if scenario == "goal" and not goal_set.wait(8):
+                    raise RuntimeError("The fixture failed to activate the goal.")
+                return answer(dispatch_reply)
+            if step == 3 and scenario == "goal":
+                self.assertFalse(release_worker.is_set(), "The goal turn must start before the worker is released.")
+                self.assertIn("while a goal is active", instruction_text)
+                return call(namespace, "wait_agent", {"timeout_ms": 3600000})
             if step == 2:
                 arguments = {"timeout_ms": 10000}
                 if namespace != "collaboration":
@@ -79,7 +119,12 @@ class RouterWakeTests(unittest.TestCase):
                     arguments["targets"] = [json.loads(output)["agent_id"]]
                 return call(namespace, "wait_agent", arguments)
             if any(worker_result in json.dumps(item) for item in items):
+                if scenario == "passive":
+                    self.assertIn(pause_prompt, user_text)
+                    return answer(paused_handoff)
                 return answer(result_reply)
+            if pause_prompt in user_text:
+                return answer(pause_reply)
             if status_prompt in user_text:
                 return answer(status_reply)
             raise RuntimeError("The fixture did not receive the steer or worker result.")
@@ -134,11 +179,13 @@ enabled = false
 """
             (home / "config.toml").write_text(config, encoding="utf-8")
             profile = home / "gpt.config.toml"
-            profile.write_text(
+            profile_text = (
                 'developer_instructions = "Route the fixture."\n'
-                'approval_policy = "never"\nsandbox_mode = "read-only"\n',
-                encoding="utf-8",
+                'approval_policy = "never"\nsandbox_mode = "read-only"\n'
             )
+            if scenario == "opt_out":
+                profile_text += '\n[features.multi_agent_v2]\nenabled = false\n'
+            profile.write_text(profile_text, encoding="utf-8")
 
             def event(connection, method, predicate, timeout=16):
                 deadline = time.monotonic() + timeout
@@ -152,6 +199,11 @@ enabled = false
                     "threadId": thread_id, "input": [{"type": "text", "text": prompt}],
                 })["turn"]["id"]
 
+            def completed_turn(connection, turn_id, reply):
+                completion = event(connection, "turn/completed", lambda p: p["turn"]["id"] == turn_id)
+                self.assertEqual(completion["turn"]["status"], "completed")
+                self.assertIn(reply, [item.get("text") for item in completion["turn"]["items"]])
+
             def attached_terminal(codex, terminal_args):
                 command, thread_id = terminal_args
                 self.assertEqual(command, "resume")
@@ -160,7 +212,7 @@ enabled = false
                     self.assertEqual(attached["id"], thread_id)
                     original = start_turn(connection, 3, thread_id, "Start the fixture cycle.")
                     worker_id = None
-                    waiting = False
+                    waiting = scenario in {"passive", "goal"}
                     deadline = time.monotonic() + 8
                     while worker_id is None or not waiting:
                         message = connection.receive(deadline)
@@ -170,14 +222,36 @@ enabled = false
                         if message.get("method") == "item/started" and params["item"].get("tool") == "wait":
                             waiting = True
                     self.assertTrue(waiting_worker.wait(3))
-                    connection.request(4, "turn/steer", {
-                        "threadId": thread_id, "expectedTurnId": original,
-                        "input": [{"type": "text", "text": status_prompt}],
-                    })
-                    completion = event(connection, "turn/completed",
-                                       lambda p: p["threadId"] == thread_id and p["turn"]["id"] == original)
-                    self.assertEqual(completion["turn"]["status"], "completed")
-                    self.assertIn(status_reply, [item.get("text") for item in completion["turn"]["items"]])
+                    if scenario == "goal":
+                        connection.request(4, "thread/goal/set", {
+                            "threadId": thread_id, "origin": "user", "objective": "Receive the fixture handoff.",
+                        })
+                        goal_set.set()
+                        completed_turn(connection, original, dispatch_reply)
+                        continuation = event(connection, "turn/started", lambda p: p["threadId"] == thread_id)
+                        continuation_id = continuation["turn"]["id"]
+                        self.assertNotEqual(continuation_id, original)
+                        event(connection, "item/started", lambda p: p["item"].get("tool") == "wait")
+                        self.assertEqual([name for name, _ in router_calls], ["spawn_agent", "wait_agent"])
+                        connection.request(5, "thread/goal/set", {
+                            "threadId": thread_id, "origin": "user", "status": "paused",
+                        })
+                        release_worker.set()
+                        completed_turn(connection, continuation_id, result_reply)
+                        return 0
+                    if scenario == "passive":
+                        completed_turn(connection, original, dispatch_reply)
+                        status = start_turn(connection, 4, thread_id, status_prompt)
+                        completed_turn(connection, status, status_reply)
+                        pause = start_turn(connection, 6, thread_id, pause_prompt)
+                        completed_turn(connection, pause, pause_reply)
+                        self.assertEqual([name for name, _ in router_calls], ["spawn_agent"])
+                    else:
+                        connection.request(4, "turn/steer", {
+                            "threadId": thread_id, "expectedTurnId": original,
+                            "input": [{"type": "text", "text": status_prompt}],
+                        })
+                        completed_turn(connection, original, status_reply)
                     release_worker.set()
                     worker_finished = None
                     wake = None
@@ -206,9 +280,15 @@ enabled = false
                         nudge = start_turn(connection, 5, thread_id, "Manual fixture nudge.")
                         completed = event(connection, "turn/completed", lambda p: p["turn"]["id"] == nudge)
                         self.assertIn(result_reply, [item.get("text") for item in completed["turn"]["items"]])
+                        if scenario == "opt_out":
+                            return 0
                         self.fail("Worker completed after the status turn. Its result required another user turn.")
+                    self.assertNotEqual(scenario, "opt_out", "Profile opt-out unexpectedly enabled automatic wake.")
                     self.assertIn(wake, router_completions, "The automatic follow-up turn did not finish.")
-                    self.assertIn(result_reply, [item.get("text") for item in router_completions[wake]["items"]])
+                    expected_reply = paused_handoff if scenario == "passive" else result_reply
+                    self.assertIn(expected_reply, [item.get("text") for item in router_completions[wake]["items"]])
+                    if scenario == "passive":
+                        self.assertEqual([name for name, _ in router_calls], ["spawn_agent"])
                 return 0
 
             arguments = ["gpt_thread.py", "--codex", executable, "--profile", str(profile),
@@ -233,5 +313,6 @@ enabled = false
                                 continue
             finally:
                 release_worker.set()
+                goal_set.set()
                 provider.shutdown()
                 shutil.rmtree(home, ignore_errors=True)

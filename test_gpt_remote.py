@@ -344,6 +344,11 @@ class RouterResumeTests(unittest.TestCase):
         self.expected_config = {thread_start.COMPACT_LIMIT: 202000}
         self.assertEqual(self.run_launcher("resume", self.previous), 0)
 
+    def test_disabled_workers_are_not_enabled_by_the_router_default(self):
+        self.expected_wait = thread_start.UNCONFIRMED_WORKER_WAKE
+        self.expected_config["features"] = {"multi_agent": False}
+        self.assertEqual(self.run_launcher("resume", self.previous, "--disable", "multi_agent"), 0)
+
     def test_attached_fork_keeps_profile_and_global_worker_options(self):
         native = {"expose_spawn_agent_model_overrides": True}
         self.base_features = {"multi_agent_v2": native}
@@ -359,7 +364,7 @@ class RouterResumeTests(unittest.TestCase):
         self.expected_wait = thread_start.UNCONFIRMED_WORKER_WAKE
         self.expected_config["features"] = {"wake_on_agent_messages": False, "multi_agent_v2": False}
         args = ["--model", "custom", "--disable", "wake_on_agent_messages", "resume",
-                self.previous, "-cfeatures.multi_agent_v2=false", "--color", "never"]
+                self.previous, "-cfeatures.multi_agent_v2=false", "--no-alt-screen"]
         self.assertEqual(self.run_launcher(*args), 0)
         self.launch.assert_called_once_with("codex", args)
 
