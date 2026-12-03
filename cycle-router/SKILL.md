@@ -379,3 +379,7 @@ build to borrow its alert mail.
 The authority table does not grow with the work. If the router and verifier
 skills ever disagree about who accepts or integrates, report it rather than
 choose.
+
+---
+
+Source: `agent-skills` (https://github.com/saeedamiri/agent-skills) — Copyright 2026 Saeed Amiri, licensed under Apache-2.0. Retain this notice and `NOTICE` in copies or derivative works.
