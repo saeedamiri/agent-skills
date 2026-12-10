@@ -275,6 +275,25 @@ class RouterResumeTests(unittest.TestCase):
         self.assertNotIn("cwd", first_params)
         self.launch.assert_called_once_with("codex", ["resume", self.previous, "--all"])
 
+    def test_interactive_resume_relies_on_the_profile_for_approvals(self):
+        self.status = "active"
+        self.runtime = "old-runtime"
+        self.markers.mkdir()
+        (self.markers / self.previous).write_text(self.runtime)
+        self.launch.return_value = mock.DEFAULT
+        with (
+            mock.patch.object(thread_start.subprocess, "call", return_value=0) as invoke,
+            mock.patch.object(sys.stdin, "isatty", return_value=True),
+            mock.patch("builtins.input", return_value="1"),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            for arguments in (("resume", "--last"), ("resume",)):
+                with self.subTest(arguments=arguments):
+                    self.assertEqual(self.run_launcher(*arguments), 0)
+                    invoke.assert_called_with([
+                        "codex", "--remote", "unix://", "--profile", "gpt", "resume", self.previous,
+                    ])
+
     def test_exec_resume_and_fork(self):
         self.expected_wait = thread_start.UNCONFIRMED_WORKER_WAKE
         self.run_launcher("exec", "--json", "resume", "--last", "continue work")
@@ -323,7 +342,7 @@ class RouterResumeTests(unittest.TestCase):
         with mock.patch.object(thread_start.subprocess, "call", return_value=0) as invoke:
             self.assertEqual(self.run_launcher("--no-daemon", "resume", "--last"), 0)
         self.assertEqual(invoke.call_args.args[0], [
-            "codex", "--approve-for-me", "--profile", "gpt", "--no-daemon", "resume", "--last",
+            "codex", "--profile", "gpt", "--no-daemon", "resume", "--last",
         ])
         self.assertEqual(invoke.call_args.kwargs["env"]["AGENT_ROLE"], "router")
         self.connection.request.assert_not_called()
