@@ -20,9 +20,10 @@ push, merge, deployment or acceptance authority.
 Reconcile from git before dispatching. If another router may still own this
 lane, establish an explicit handover or a separate follower lane first.
 Without a task, wait for the owner to identify the repository or lane.
-Use passive worker handoff waiting when the attached launch confirms it.
-While a goal is active or the launch cannot confirm automatic wake, follow
-the router skill's native event wait guidance.
+Use passive worker handoff waiting in Default mode without an active goal
+when the attached launch confirms it. In Plan mode, while a goal is active,
+or when the launch cannot confirm automatic wake, follow the router skill's
+native event wait guidance.
 Keep the one-page state current. After compaction, re-read it and reconcile
 from git before continuing. Never poll workers for context size.
 Use the installed coder, verifier and worker tiers. Research roles are outside

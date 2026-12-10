@@ -118,20 +118,21 @@ prompt. This launch requires Python 3.11 or newer. `gpt "prompt"` starts the sam
 
 Managed launches enable native worker mode (`multi_agent_v2`) and
 `wake_on_agent_messages` when the local server supports both. This also applies
-to existing router profiles. An attached router with both features ends its turn
-when it has no work besides pending handoffs. The runtime starts a follow-up
-turn when a worker finishes or the user sends a message. Ask status questions
-normally. The router answers from its current state and goes back to listening
-when only handoffs are pending. Keep the terminal attached for automatic wake.
+to existing router profiles. In Default mode without an active goal, an attached
+router with both features ends its turn when only handoffs are pending. The
+runtime starts a follow-up turn when a worker finishes or the user sends a
+message. The router answers status questions from its current state and goes
+back to listening when only handoffs are pending. Keep the terminal attached
+for automatic wake.
 
 To opt out, set `wake_on_agent_messages = false` under `[features]` or set
 `enabled = false` under `[features.multi_agent_v2]` in the router profile.
-Without attached automatic wake, the router uses a long native event wait.
-It also uses this wait while a `/goal` is active, since the goal can start
-another turn as soon as the router yields. On the tested server, the wait is
-bounded to one hour. A new thread, a fork, or a resume after the thread unloads
-loads the settings and instructions. Rejoining an already loaded router retains
-its settings.
+The router uses a long native event wait in Plan mode, during an active `/goal`,
+or without attached automatic wake. Plan mode suppresses automatic handoff wakes,
+and an active goal can start another turn as soon as the router yields. On the
+tested server, the wait is bounded to one hour. A new thread, a fork, or a resume
+after the thread unloads loads the settings and instructions. Rejoining an
+already loaded router retains its settings.
 
 `gpt resume` and `gpt fork` connect to the local server, with or without a
 session ID. Standalone launches use the router profile. Newly created router threads
