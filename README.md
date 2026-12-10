@@ -94,6 +94,7 @@ Type `gpt` instead of `codex` in PowerShell, Command Prompt, or a POSIX shell:
 gpt
 gpt "Route the next dispatchable package in this repository."
 gpt resume
+gpt resume --last
 gpt resume <session-id>
 ```
 
@@ -161,7 +162,7 @@ roles sharing a model also share its native compaction point. That point may be
 below a policy warning and never increases the model's context window. A role
 without an explicit configuration also uses its selected model's default.
 
-Use a CLI version supporting `--approve-for-me`, `--remote unix://`, profile
+Use a CLI version supporting `--remote unix://`, profile
 files, the documented hook events and `subagent_default_context_limits`
 (verified with 0.172.0). To install just
 this adapter and put the commands on your PATH, run `python install.py codex`.

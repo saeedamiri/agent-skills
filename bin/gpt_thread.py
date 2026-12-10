@@ -439,15 +439,15 @@ def launch_terminal(codex: str, terminal_args: list[str]) -> int:
             elif key in {"--cd", "-C", "--all", "--include-non-interactive"}:
                 del terminal_args[index]
         return subprocess.call([codex, *transport, *terminal_args])
-    return subprocess.call([
-        codex, *transport, "--approve-for-me", "--profile", "gpt", *terminal_args,
-    ])
+    # The router profile configures approvals. The CLI flag binds them to the
+    # launch workspace and can reject a resume into the saved workspace.
+    return subprocess.call([codex, *transport, "--profile", "gpt", *terminal_args])
 
 
 def launch_standalone(codex: str, terminal_args: list[str]) -> int:
     env = {**os.environ, "AGENT_ROLE": "router", "CONTEXT_CAP_MAIN": "185"}
     options = {key for _, key, _ in scan_arguments(terminal_args) if key is not None}
-    defaults = [flag for flag in ("--no-daemon", "--approve-for-me") if flag not in options]
+    defaults = [] if "--no-daemon" in options else ["--no-daemon"]
     return subprocess.call([codex, *defaults, "--profile", "gpt", *terminal_args], env=env)
 
 
