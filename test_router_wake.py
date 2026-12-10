@@ -23,6 +23,12 @@ class RouterWakeTests(unittest.TestCase):
     def test_attached_router_waits_passively_after_a_plain_status_turn(self):
         self.exercise_attachment("passive")
 
+    def test_worker_handoff_arriving_during_a_status_reply(self):
+        self.exercise_attachment("overlap")
+
+    def test_worker_handoff_wakes_a_foreground_wait_in_plan_mode(self):
+        self.exercise_attachment("plan")
+
     def test_attached_router_preserves_a_pause_after_the_worker_handoff(self):
         self.exercise_attachment("pause")
 
@@ -45,10 +51,12 @@ class RouterWakeTests(unittest.TestCase):
             self.skipTest("psutil required to clean up the isolated background server")
 
         release_worker = threading.Event()
+        status_in_flight = threading.Event()
+        finish_status = threading.Event()
         waiting_worker = threading.Event()
         goal_set = threading.Event()
         router_calls = []
-        passive = scenario in {"passive", "pause"}
+        passive = scenario in {"passive", "pause", "overlap", "plan"}
         yields_after_dispatch = passive or scenario == "goal"
         sequence = itertools.count(1)
         router_requests = itertools.count(1)
@@ -135,6 +143,12 @@ class RouterWakeTests(unittest.TestCase):
             if pause_prompt in user_text:
                 return answer(pause_reply)
             if status_prompt in user_text:
+                if scenario == "plan" and "while in Plan mode" in instruction_text:
+                    return call(namespace, "wait_agent", {"timeout_ms": 3600000})
+                if scenario == "overlap":
+                    status_in_flight.set()
+                    if not finish_status.wait(15):
+                        raise RuntimeError("The fixture did not observe worker completion during status.")
                 return answer(status_reply)
             raise RuntimeError("The fixture did not receive the steer or worker result.")
 
@@ -203,9 +217,9 @@ enabled = false
                     if message.get("method") == method and predicate(message["params"]):
                         return message["params"]
 
-            def start_turn(connection, identifier, thread_id, prompt):
+            def start_turn(connection, identifier, thread_id, prompt, **options):
                 return connection.request(identifier, "turn/start", {
-                    "threadId": thread_id, "input": [{"type": "text", "text": prompt}],
+                    "threadId": thread_id, "input": [{"type": "text", "text": prompt}], **options,
                 })["turn"]["id"]
 
             def completed_turn(connection, turn_id, reply):
@@ -236,6 +250,7 @@ enabled = false
                         if message.get("method") == "item/started" and params["item"].get("tool") == "wait":
                             waiting = True
                     self.assertTrue(waiting_worker.wait(3))
+                    worker_finished = None
                     if scenario == "interrupt":
                         connection.request(4, "turn/interrupt", {"threadId": thread_id, "turnId": original})
                         completion = event(connection, "turn/completed", lambda p: p["turn"]["id"] == original)
@@ -265,9 +280,37 @@ enabled = false
                         completed_turn(connection, original, dispatch_reply)
                         if scenario == "passive":
                             expect_quiet(connection, thread_id)
-                        status = start_turn(connection, 4, thread_id, status_prompt)
+                        options = {}
+                        if scenario == "plan":
+                            options["collaborationMode"] = {"mode": "plan", "settings": {"model": "fixture"}}
+                        status = start_turn(connection, 4, thread_id, status_prompt, **options)
+                        if scenario == "plan":
+                            deadline = time.monotonic() + 8
+                            while True:
+                                msg = connection.receive(deadline)
+                                params = msg.get("params", {})
+                                if params.get("threadId") != thread_id:
+                                    continue
+                                if msg.get("method") == "item/started" and params["item"].get("tool") == "wait":
+                                    release_worker.set()
+                                    completed_turn(connection, status, result_reply)
+                                    return 0
+                                if msg.get("method") == "turn/completed" and params["turn"]["id"] == status:
+                                    release_worker.set()
+                                    completion = event(connection, "turn/completed", lambda p: p["threadId"] == worker_id)
+                                    self.assertEqual(completion["turn"]["status"], "completed")
+                                    with self.assertRaises(TimeoutError):
+                                        event(connection, "turn/started", lambda p: p["threadId"] == thread_id, timeout=3)
+                                    self.fail("The worker completed, but the router stayed idle in Plan mode.")
+                        if scenario == "overlap":
+                            self.assertTrue(status_in_flight.wait(8), "The status request did not reach the provider.")
+                            release_worker.set()
+                            completion = event(connection, "turn/completed", lambda p: p["threadId"] == worker_id)
+                            worker_finished = completion["turn"]
+                            finish_status.set()
                         completed_turn(connection, status, status_reply)
-                        expect_quiet(connection, thread_id)
+                        if scenario != "overlap":
+                            expect_quiet(connection, thread_id)
                         if scenario == "pause":
                             pause = start_turn(connection, 6, thread_id, pause_prompt)
                             completed_turn(connection, pause, pause_reply)
@@ -278,7 +321,6 @@ enabled = false
                         })
                         completed_turn(connection, original, status_reply)
                     release_worker.set()
-                    worker_finished = None
                     wake = None
                     router_completions = {}
                     deadline = time.monotonic() + 5
@@ -318,9 +360,17 @@ enabled = false
 
             arguments = ["gpt_thread.py", "--codex", executable, "--profile", str(profile),
                          "--cwd", str(home), "--dispatch", "--"]
+            request = thread_start.ServerConnection.request
+
+            def request_with_experimental_api(connection, request_id, method, params):
+                if scenario == "plan" and method == "initialize":
+                    params = {**params, "capabilities": {"experimentalApi": True}}
+                return request(connection, request_id, method, params)
+
             try:
                 with (mock.patch.dict(os.environ, env),
                       mock.patch.object(sys, "argv", arguments),
+                      mock.patch.object(thread_start.ServerConnection, "request", request_with_experimental_api),
                       mock.patch.object(thread_start, "launch_terminal", side_effect=attached_terminal)):
                     try:
                         self.assertEqual(thread_start.main(), 0)
@@ -338,6 +388,7 @@ enabled = false
                                 continue
             finally:
                 release_worker.set()
+                finish_status.set()
                 goal_set.set()
                 provider.shutdown()
                 shutil.rmtree(home, ignore_errors=True)

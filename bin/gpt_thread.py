@@ -24,20 +24,20 @@ WAKE_ON_AGENT_MESSAGES = "wake_on_agent_messages"
 NATIVE_WORKERS = "multi_agent_v2"
 LEGACY_WORKERS = "multi_agent"
 ROUTER_WAKE_FEATURES = {WAKE_ON_AGENT_MESSAGES, NATIVE_WORKERS}
-WORKER_WAIT_FALLBACK = """Use a native worker event wait while a goal is active or automatic
-handoff wake is unavailable. Use the longest supported wait, up to one hour
-(3600000 milliseconds), and rearm only as needed while a known handoff remains
-pending. A timeout alone is not progress. Do not poll worker status, list
-workers, inspect their worktrees, or use sleep or shell loops to wait. Answer
-user follow-ups from current state, then continue available work or return to
-the appropriate wait. Record and honor explicit pauses, stops, and cancellations
-even if a later handoff wakes the router."""
+WORKER_WAIT_FALLBACK = """Use the native worker event wait (wait_agent) while a goal is active,
+while in Plan mode, or when automatic handoff wake is unavailable. Use the
+longest supported wait, up to one hour (3600000 milliseconds), and rearm only as needed
+while a known handoff remains pending. A timeout alone is not progress.
+Do not poll worker status, list workers, inspect their worktrees, or use timer
+tools or shell loops to wait. Answer user follow-ups from current state, then
+continue available work or return to the appropriate wait. Record and honor
+explicit pauses, stops, and cancellations even if a later handoff wakes the router."""
 PASSIVE_WORKER_WAIT = """Automatic worker handoff wake is enabled for this attached router.
-When all useful authorized work is waiting for worker handoffs, end the turn
-and let the runtime listen for a handoff or user input. Do this after dispatch
-and after answering a status follow-up. Outside an active goal, do not call
-wait_agent or schedule periodic checks. On a handoff, reconcile from git and
-follow the normal handoff and authority rules."""
+In Default mode without an active goal, end the turn when only worker handoffs
+are pending and let the runtime listen for a handoff or user input. Do this
+after dispatch and after answering a status follow-up. In that case, skip
+wait_agent and periodic checks. On a handoff, reconcile from git and follow
+the normal handoff and authority rules."""
 UNCONFIRMED_WORKER_WAKE = """Automatic worker handoff wake is unavailable or unconfirmed
 for this launch. Keep the turn open with a native worker event wait."""
 VALUE_OPTIONS = {
